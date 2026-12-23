@@ -374,8 +374,13 @@ on(requests, 0xad, 7, function(tree, tvb)
 end)
 on(requests, 0xf6, 10, function(tree, tvb) return add_checksum(tree, tvb, 6) end)
 on(replies, 0xf7, 11, function(tree, tvb) return add_checksum(tree, tvb, 7) end)
-on(requests, 0x91, 10, function(tree, tvb) tree:add(f.seconds, tvb(tvb:len() - 4, 4)) end)
-on(replies, 0x92, 11, function(tree, tvb) tree:add(f.seconds, tvb(7, 4)) end)
+local function add_clock(tree, range) -- Seconds since 2014 in local time.
+  local when = os.date("!%Y-%m-%d %H:%M:%S", range:uint() + 1388534400)
+  tree:add(f.seconds, range):append_text(" (" .. when .. ")")
+  return when
+end
+on(requests, 0x91, 10, function(tree, tvb) return add_clock(tree, tvb(6, 4)) end)
+on(replies, 0x92, 11, function(tree, tvb) return add_clock(tree, tvb(7, 4)) end)
 on(requests, 0xfe, 12, function(tree, tvb)
   if tvb(6, 1):uint() ~= 1 then return "Read" end
   tree:add(f.ip, tvb(7, 4))

@@ -156,6 +156,20 @@ class DissectorTests(unittest.TestCase):
                     ],
                 )
 
+    def test_clock_is_shown_as_a_date(self):
+        lines = self.dissect(
+            (OUT, protocol.frame(0x91, (31536060).to_bytes(4, "big"))),
+            (IN, reply(0x92, bytes(4))),
+            fields=["_ws.col.Info"],
+        )
+        self.assertEqual(
+            [" ".join(line.split()) for line in lines],
+            [
+                "Request Set Clock: 2015-01-01 00:01:00",
+                "Reply Read Clock: 2014-01-01 00:00:00, OK",
+            ],
+        )
+
     def test_status_fields(self):
         lines = self.dissect(
             (IN, reply(0xF3, b"\x02\x02\x01\x07\0\0\0\x09")),

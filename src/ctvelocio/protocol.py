@@ -1,7 +1,10 @@
 """Velocio frames, replies, and serial exchanges. See docs/protocol.md."""
 
 import asyncio
+import struct
 from dataclasses import dataclass
+from datetime import datetime, timedelta
+from ipaddress import IPv4Address
 from pathlib import Path
 
 MAGIC = 0x56
@@ -9,14 +12,65 @@ ACK, NAK = 0x06, 0x15
 HEADER_SIZE = 5
 MIN_REPLY = 7
 
+READ_TAG_NAME = 0x0A
+READ_SUBROUTINE_TAG = 0x0B
+READ_DATA = 0x10
+WRITE_DATA = 0x11
 READ_MODULE = 0x14
+READ_ERRORS = 0x40
+SET_CLOCK = 0x91
+READ_CLOCK = 0x92
+READ_LOG_SETUP = 0x94
+READ_LOG_RECORD = 0x95
 ERASE_PROGRAM = 0xAA
+READ_GENERAL_DATA = 0xAC
+CALIBRATE = 0xCA
+SET_MODE = 0xF0
 PAC_CONTROL = 0xF1
 READ_STATUS = 0xF3
+BREAKPOINTS = 0xF4
+READ_CALL_STACK = 0xF5
 WRITE_CHECKSUM = 0xF6
 READ_CHECKSUM = 0xF7
+READ_TAG_COUNT = 0xF8
+ACTIVATE_BOOTLOADER = 0xF9
+ERASE_FIRMWARE = 0xFA
+WRITE_FIRMWARE = 0xFB
+START_FIRMWARE = 0xFC
+VERIFY_FIRMWARE = 0xFD
+IP_ADDRESS = 0xFE
+FIRST_FIRMWARE = 0xFF
 
-START, STOP, RESTART = 1, 2, 6
+START, STOP, STEP_INTO, STEP_OUT, STEP_OVER, RESTART = range(1, 7)
+RUN_MODE, DEBUG_MODE = 1, 2
+MAX_BREAKPOINTS = 6
+NO_ENTRY = b"\xff\xff"
+
+SLOW_REQUESTS = {ERASE_PROGRAM, ACTIVATE_BOOTLOADER, ERASE_FIRMWARE}
+IP_READ_REPLY = 0x02  # Sent in place of ACK when an IP address follows.
+
+CLOCK_EPOCH = datetime(2014, 1, 1)  # The PLC keeps local time without a time zone.
+
+ERROR_NAMES = {
+    1: "Overflow",
+    2: "Underflow",
+    3: "Divide by zero",
+    4: "Range",
+    5: "Index",
+    6: "Pass-by-reference index",
+    7: "Resource overflow",
+    8: "Excessive logic time",
+}
+
+# Value type to (type byte of a global tag, big-endian format in a Read Data reply).
+VALUE_TYPES = {
+    "bit": (0x01, ">B"),
+    "u8": (0x11, ">B"),
+    "u16": (0x21, ">H"),
+    "i16": (0x31, ">h"),
+    "i32": (0x41, ">i"),
+    "float": (0x51, ">f"),
+}
 
 # Module number to routing word for Ace and Branch systems.
 ROUTING = (
@@ -94,10 +148,9 @@ def load_vcompiled(path: Path) -> list[bytes]:
 class Status:
     """Decoded reply to Read Status."""
 
-    running: bool
-    debug: bool
-    fault: bool
+    raw_mode: int
     raw_state: int
+    fault: bool
     rung: int | None = None
     object: int | None = None
 
@@ -109,10 +162,9 @@ class Status:
         state = reply[8] & 0x0F
         stopped = state == 2 and len(reply) >= 15
         return cls(
-            running=state == 1,
-            debug=reply[7] == 2,
-            fault=bool(reply[8] & 0x20),
+            raw_mode=reply[7],
             raw_state=state,
+            fault=bool(reply[8] & 0x20),
             rung=int.from_bytes(reply[9:11], "big") if stopped else None,
             object=int.from_bytes(reply[13:15], "big") if stopped else None,
         )
@@ -121,7 +173,8 @@ class Status:
         """Describe the state in one line."""
         names = {1: "running", 2: "stopped"}
         text = names.get(self.raw_state, f"unknown state {self.raw_state}")
-        text += ", debug mode" if self.debug else ", run mode"
+        modes = {1: "run mode", 2: "debug mode"}
+        text += ", " + modes.get(self.raw_mode, f"unknown mode {self.raw_mode}")
         if self.rung is not None:
             text += f", at rung {self.rung} object {self.object}"
         return text + (", FAULT" if self.fault else "")
@@ -158,6 +211,170 @@ class Module:
             (self.board_type, self.detail),
             f"Unknown (type {self.board_type:#06x}, detail {self.detail})",
         )
+
+
+def _word(data: bytes, offset: int) -> int:
+    """Return the big-endian 16-bit number at offset."""
+    return int.from_bytes(data[offset : offset + 2], "big")
+
+
+def _need(reply: bytes, size: int) -> None:
+    """Reject a reply that is too short for its documented layout."""
+    if len(reply) < size:
+        raise ProtocolError(f"Reply is too short: {reply.hex(' ')}")
+
+
+def parse_positions(reply: bytes) -> list[tuple[int, int]]:
+    """Return (rung, object) for each level in a Read Call Stack reply."""
+    _need(reply, 8)
+    count = reply[7] + 1
+    _need(reply, 8 + 4 * count)
+    return [
+        (_word(reply, offset), _word(reply, offset + 2))
+        for offset in range(8, 8 + 4 * count, 4)
+    ]
+
+
+def parse_errors(reply: bytes) -> list[tuple[str, int, int, str]]:
+    """Return (severity, rung, object, name) for each error log entry."""
+    _need(reply, 9)
+    errors, total = reply[7], reply[7] + reply[8]
+    _need(reply, 9 + 5 * total)
+    entries = []
+    for number in range(total):
+        offset = 9 + 5 * number
+        code = reply[offset + 4]
+        entries.append(
+            (
+                "error" if number < errors else "warning",
+                _word(reply, offset),
+                _word(reply, offset + 2),
+                ERROR_NAMES.get(code, f"Unknown code {code}"),
+            )
+        )
+    return entries
+
+
+def parse_checksum(reply: bytes) -> tuple[int, int]:
+    """Return (sum, module number) from a Read Checksum reply."""
+    _need(reply, 11)
+    value = _word(reply, 9) << 16 | _word(reply, 7)
+    return value >> 8, value & 0xFF
+
+
+def breakpoint_payload(rungs: list[int]) -> bytes:
+    """Build the full set of breakpoints; an empty list clears them all.
+
+    Rungs use the numbers that Read Status reports. The PLC wants them plus one.
+    """
+    if len(rungs) > MAX_BREAKPOINTS:
+        raise ValueError(f"A PLC holds at most {MAX_BREAKPOINTS} breakpoints")
+    if not all(0 <= rung < 0xFFFE for rung in rungs):
+        raise ValueError("Rung must be 0 to 65533")
+    entries = [(rung + 1).to_bytes(2, "big") + NO_ENTRY for rung in rungs]
+    entries += [NO_ENTRY * 2] * (MAX_BREAKPOINTS - len(rungs))
+    return b"\1" + b"".join(entries)
+
+
+def parse_name(reply: bytes, subroutine: bool = False) -> tuple[str, bytes] | None:
+    """Return (name, bytes after the name), or None at the end of the list."""
+    size = 20 if subroutine else 16
+    if reply[8:10] == NO_ENTRY or (subroutine and reply[28:30] == NO_ENTRY):
+        return None
+    _need(reply, 8 + size)
+    name = reply[8 : 8 + size].rstrip(b"\0\xff ").decode("ascii", "replace")
+    return name, reply[8 + size :]
+
+
+def clock_payload(when: datetime) -> bytes:
+    """Encode a local time as whole seconds since 2014."""
+    seconds = (when - CLOCK_EPOCH) // timedelta(seconds=1)
+    if not 0 <= seconds <= 0xFFFFFFFF:
+        raise ValueError("The PLC's clock cannot hold that date")
+    return seconds.to_bytes(4, "big")
+
+
+def parse_clock(reply: bytes) -> datetime:
+    """Decode a Read Clock reply."""
+    _need(reply, 11)
+    return CLOCK_EPOCH + timedelta(seconds=int.from_bytes(reply[7:11], "big"))
+
+
+IP_READ_PAYLOAD = b"\x02\xff\xff\xff\xff\xfc"
+
+
+def ip_payload(address: IPv4Address) -> bytes:
+    """Build a request that sets the IP address, with its check byte."""
+    packed = address.packed
+    return b"\1" + packed + bytes([(0xFF + sum(packed)) & 0xFF])
+
+
+def parse_ip(reply: bytes) -> IPv4Address:
+    """Decode the reply to a request to read the IP address."""
+    _need(reply, 11)
+    return IPv4Address(reply[7:11])
+
+
+def calibration_payload(channels: list[int], celsius: float, second: bool) -> bytes:
+    """Build one thermocouple calibration point for channels 1 to 16."""
+    if not channels or not all(1 <= channel <= 16 for channel in channels):
+        raise ValueError("Channels must be 1 to 16")
+    bitmap = 0
+    for channel in channels:
+        bitmap |= 1 << (channel - 1)
+    high, low = struct.unpack(">HH", struct.pack(">f", celsius))
+    return struct.pack(">HHHB", bitmap, low, high, second)
+
+
+@dataclass(frozen=True)
+class LogSetup:
+    """Decoded reply to Read Data Log Setup."""
+
+    log: int
+    records: int
+    record_size: int
+    elements: int
+    timestamps: bool
+
+    @classmethod
+    def parse(cls, reply: bytes) -> "LogSetup":
+        """Decode the size and shape of one data log."""
+        _need(reply, 13)
+        return cls(reply[7], _word(reply, 8), reply[10], reply[11], reply[12] == 1)
+
+
+def parse_log_record(reply: bytes, setup: LogSetup) -> tuple[datetime | None, bytes]:
+    """Return (time, raw values). The PLC does not say what type each value is."""
+    _need(reply, 10 + setup.record_size)
+    data = reply[10 : 10 + setup.record_size]
+    if not setup.timestamps:
+        return None, data
+    if len(data) < 4:
+        raise ProtocolError(f"Record is too short: {reply.hex(' ')}")
+    seconds = int.from_bytes(data[:4], "little")
+    return CLOCK_EPOCH + timedelta(seconds=seconds), data[4:]
+
+
+def read_payload(kind: str, index: int, mask: int) -> bytes:
+    """Build a request for the value of one global tag."""
+    element = struct.pack(">BBH", VALUE_TYPES[kind][0], 0, index)
+    if kind == "bit":
+        element += mask.to_bytes(2, "big")
+    # List FF, start 0, one value, no subroutine data, then the element in words.
+    return struct.pack(">BHBHB", 0xFF, 0, 1, 0, len(element) // 2) + element
+
+
+def parse_value(reply: bytes, kind: str) -> int | float:
+    """Decode the one value in a Read Data reply."""
+    layout = VALUE_TYPES[kind][1]
+    _need(reply, 11 + struct.calcsize(layout))
+    return struct.unpack_from(layout, reply, 11)[0]
+
+
+def write_bit_payload(index: int, mask: int, on: bool) -> bytes:
+    """Build a request that sets bits, in the form the old ctvelocio script used."""
+    element = struct.pack(">BBHHHB", VALUE_TYPES["bit"][0], 0, index, mask, 0, on)
+    return struct.pack(">BHHB", 1, 1, 0, len(element)) + element
 
 
 async def _read_some(session, wait: float) -> bytes:
@@ -199,14 +416,16 @@ async def _receive(session, opcode: int, timeout: float) -> bytes | None:
     return None
 
 
-async def exchange(session, request: bytes, *, attempts: int = 3) -> bytes:
-    """Send one request and return its acknowledged reply.
+async def exchange(
+    session, request: bytes, *, attempts: int = 3, accept: tuple[int, ...] = (ACK,)
+) -> bytes:
+    """Send one request and return its reply, whose status must be in accept.
 
     Resend after silence or a refusal, as vBuilder does. Leftover input is thrown
     away first, so a late reply is not taken for the answer to this request.
     """
     opcode = request[5]
-    timeout = 5.0 if opcode == ERASE_PROGRAM else 1.0
+    timeout = 5.0 if opcode in SLOW_REQUESTS else 1.0
     failure = ""
     for _ in range(attempts):
         while await _read_some(session, 0.001):
@@ -216,7 +435,7 @@ async def exchange(session, request: bytes, *, attempts: int = 3) -> bytes:
         reply = await _receive(session, opcode, timeout)
         if reply is None:
             failure = "no reply"
-        elif reply[6] == ACK:
+        elif reply[6] in accept:
             return reply
         else:
             failure = "refused" if reply[6] == NAK else f"status {reply[6]:#04x}"

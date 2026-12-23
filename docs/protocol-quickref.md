@@ -42,6 +42,30 @@ first, with each word big-endian: `0x11223344` is sent as `33 44 11 22`.
 **Identify reply:** 9–10 = `EEAA`, 11–12 board type, 13–14 firmware
 (`0043` = 4.03), 19–20 detail (`00C6` Ace 11, `018C` Ace 22).
 
+## Other requests
+
+Payloads follow the opcode. Reply offsets count from the start of the frame.
+
+| Action | Opcode and payload | Reply |
+|--------|--------------------|-------|
+| Read tag name | `0A`, tag number u16 from 1 | Name in 8–23; `FFFF` at 8 = end |
+| Read subroutine tag | `0B`, number u16 from 1 | Name in 8–27; `FFFF` at 28 = end |
+| Count tags | `AC` | Layout not known |
+| Read a value | `10 FF 0000 01 0000`, words u8, type u8, `00`, index u16, [mask u16] | Value from 11 |
+| Set a bit | `11 01 0001 0000 09 01 00`, index u16, mask u16, `0000`, `01` or `00` | |
+| Error log | `40` | 7 errors, 8 warnings, then rung u16, object u16, code u8 |
+| Set / read clock | `91`, seconds u32 / `92` | Seconds since 2014-01-01, local, in 7–10 |
+| Data log setup / record | `94`, log u8 / `95`, log u8, record u16 | See §5.10 of the full description |
+| Erase program | `AA` | |
+| Set / clear breakpoints | `F4 01`, six × (rung + 1 u16, `FFFF`); unused `FFFF FFFF` | |
+| Read breakpoints | `F4 00`, 24 × `FF` | Layout not known |
+| Call stack | `F5` | 7 = depth *n*, then *n* + 1 × (rung u16, object u16) |
+| Program checksum | `F7` | 7–10, low word first |
+| Read IP | `FE 02 FFFFFFFF FC` | Byte 6 is `02`, address in 7–10 |
+| Set IP | `FE 01`, address, low byte of (255 + address bytes) | |
+
+Types of global tags: `01` bit, `11` u8, `21` u16, `31` i16, `41` i32, `51` float.
+
 ## Programming the PLC
 
 | Step | Opcode |

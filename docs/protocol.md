@@ -15,7 +15,8 @@ and it is not a clean-room description. Names in `code style` such as
 |----------|------------|
 | Read from vBuilder's code | Everything, unless a section says otherwise |
 | Also checked against real files | `.vCompiled` output for four Velocio tutorial projects; the v4.03 `.vbl` firmware file |
-| Tested on a PLC | **Nothing yet** |
+| Reported by ControlThings from earlier work with a PLC | The use of `AC` (§5.6) |
+| Tested on a PLC with this tool | **Nothing yet** |
 
 ---
 
@@ -114,12 +115,13 @@ does not name. "Used" means that vBuilder's code sends it and this document desc
 | `90` | Define Modbus Association | §6 |
 | `91` / `92` | *Set / read real-time clock* | §5.8 |
 | `93` | *Define data log* | §6 |
-| `94` / `95` | *Read data log setup / record* | |
+| `94` / `95` | *Read data log setup / record* | §5.10 |
 | `98` | *Define CAN association* | §6 |
 | `A0` / `A1` / `A2` | Request Remote Data Link / Request Data Push / Push Data | |
 | `A7` / `A8` | Define Remote Device IP Address / Remote Data Association | |
 | `AA` | Erase Program Memory | §6 |
-| `AB` / `AC` | General Program Data Write / Read | §6 |
+| `AB` | General Program Data Write | §6 |
+| `AC` | General Program Data Read | Not sent by vBuilder; §5.6 |
 | `AD` | *Write port configuration* | §6 |
 | `BB` | *General program data write, Raptor expansion* | |
 | `C9` | Calibration | |
@@ -132,7 +134,7 @@ does not name. "Used" means that vBuilder's code sends it and this document desc
 | `F4` | Set/Clear/Read Breakpoints | §5.7 |
 | `F5` | Read Call Stack | §5.7 |
 | `F6` / `F7` | *Write / read program checksum* | §6 |
-| `F8` | Read Number of Global Tagnames | |
+| `F8` | Read Number of Global Tagnames | Not sent by vBuilder; §5.6 |
 | `F9` | Activate Boot Loader | §8 |
 | `FA` | Erase Master Code Memory | §8 |
 | `FB` | Write Master Program Data | §8 |
@@ -206,6 +208,10 @@ Request payload (`sendElements()`):
 Reply: 7 list index, 8–9 start, 10 count, values from 11. A bit or u8 takes one byte,
 u16 and i16 two, i32 and float four.
 
+For one global tag, the element is the type byte from §5.9, `00`, the index, and for a
+bit the mask. For example, bit mask `0040` at index 1:
+`56 FF FF 00 13 10 FF 00 00 01 00 00 03 01 00 00 01 00 40`.
+
 ### 5.5 Write data (`11`)
 
 vBuilder names this opcode, but the code that builds it was not found. The old
@@ -219,16 +225,31 @@ from that script and has not been checked:
 `<mask>`: `01`, `02`, `04`, `08`, `10`, `20` for outputs 1 to 6; `3F` for all.
 `<value>`: `01` on, `00` off.
 
+The bytes fit the element layout in §5.9: `09` is the length of the rest, then type `01`
+(a global bit), `00`, index `0001`, the mask, array size `0000`, and the value. So the same
+frame should set any global bit. This is an inference.
+
 ### 5.6 Read tag names (`0A`, `0B`)
 
-Payload: tag index, u16. The `0A` reply holds a 16-character name from offset 8; `FFFF`
-at 8–9 marks the end of the list. The `0B` reply holds a 20-character name from 8;
-`FF FF` at 28–29 marks the end.
+Payload: tag number, u16, starting at 1. The `0A` reply holds a 16-character name from
+offset 8; `FFFF` at 8–9 marks the end of the list. The `0B` reply holds a 20-character
+name from 8; `FF FF` at 28–29 marks the end. vBuilder asks for each number in turn until it
+sees the end. What follows the name is not known.
+
+The tag names are written (`09`) with the tag number, the name, then the element from §5.9
+at full length (8 bytes), `FFFF`, and two bytes for the I/O port and position. If a reply
+has data after the name, it may be this.
+
+`AC` with no payload returns the number of tags, which tells how many times to send `0A`.
+This was reported by ControlThings. vBuilder names `AC` "General Program Data Read" and
+never sends it, so the layout of the reply is not known here. By its name, `F8` should also
+give the number of tags; vBuilder never sends that either.
 
 ### 5.7 Debugging (`F4`, `F5`, `40`)
 
 - **Breakpoints `F4`**: `01` set or `00` read, then six entries of rung plus one
-  (u16) and `FFFF`. An unused entry is `FFFF FFFF`.
+  (u16) and `FFFF`. An unused entry is `FFFF FFFF`. Each request replaces all six, so
+  clearing one means sending the others again. The reply to a read is not known.
 - **Call stack `F5`**: reply offset 7 is the depth *n*; *n* + 1 entries of rung (u16)
   and object (u16) follow from 8.
 - **Error log `40`**: reply 7 is the number of errors, 8 the number of warnings.
@@ -243,8 +264,10 @@ at 8–9 marks the end of the list. The `0B` reply holds a 20-character name fro
 
 ### 5.8 Clock, calibration, IP address
 
-- **Set clock `91`**: seconds, u32 big-endian. **Read clock `92`**: seconds in 7–10.
-- **Calibration `CA`**: channel bitmap (u16), temperature (float, low word first),
+- **Set clock `91`**: seconds, u32 big-endian. **Read clock `92`**: seconds in 7–10. Both
+  count from 2014-01-01 00:00:00 in local time; the PLC knows no time zone.
+- **Calibration `CA`**: channel bitmap (u16, bit 0 is channel 1), temperature in Celsius
+  (float, low word first),
   then `00` for the first point or `01` for the second.
 - **IP address `FE`**: read with `02 FF FF FF FF FC`. Set with `01 a b c d` and a
   checksum byte: the low byte of 255 plus the four address bytes. Reply offset 6 is `02` and
@@ -272,8 +295,29 @@ first two bytes or leave them out:
 | `40` | i32 |
 | `50` | float |
 
+For a tag, the low four bits of the type say where it is: `1` global, `5` local to a
+subroutine, `6` and `8` arrays (global and local), `E` passed by reference. A global i16 is
+`31`.
+
 A Modbus entry uses a shorter form: type, then index (u16). For bits the index is
 word × 16 + bit. The top bit of the index marks it writable.
+
+### 5.10 Read a data log (`94`, `95`)
+
+`94` with the log number (u8, from 0) returns:
+
+| Reply offset | Meaning |
+|-------------:|---------|
+| 7 | Log number |
+| 8–9 | Number of records |
+| 10 | Bytes in a record |
+| 11 | Values in a record |
+| 12 | `1` if each record begins with a time |
+
+`95` with the log number and the record number (u16, from 0) returns the record number in
+8–9 and the record from 10. Unlike everything else here, a record is **little-endian**: the
+time (u32, seconds as in §5.8) if there is one, then the values. The types of the values are
+known only from the project.
 
 ## 6. Programming the PLC
 
@@ -341,7 +385,8 @@ the whole sequence in §6, from stop to start.
 
 ## 8. Firmware update (`.vbl`)
 
-ctvelocio does not do this yet. The file layout below was checked by reading the whole
+The `firmware` command does this for Ace and Branch, one module at a time. **It has never
+been tried on a PLC.** The file layout below was checked by reading the whole
 v4.03 file; the update sequence was only read from code (`bootloadFunction()`).
 
 ### 8.1 File layout

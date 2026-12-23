@@ -59,25 +59,72 @@ ctvelocio> program ~/projects/elevator/SimpleElevator.vio
 | `stop` or `pause` | Stop the program |
 | `restart` or `reset` | Restart the program |
 | `program FILE` | Erase the PLC, load the file, and start it |
+| `erase` | Stop the program and erase it |
+| `firmware FILE.vbl` | Install Velocio firmware; read the warning below |
 | `close` | Disconnect |
+
+Debugging:
+
+| Command | Action |
+|---------|--------|
+| `mode debug` or `mode run` | Enter or leave debug mode |
+| `step into`, `step out`, `step over` | Step through the program |
+| `set breakpoints 3,7` | Replace all breakpoints (six at most) |
+| `clear breakpoints` | Remove all breakpoints |
+| `breakpoints` | Read the breakpoints, as raw bytes |
+| `callstack` | Show the rung and object at each level |
+| `errors` | Show the error and warning log |
+| `checksum` | Show the program's checksum |
+
+Tags and outputs:
+
+| Command | Action |
+|---------|--------|
+| `tags`, `subroutine tags` | List tag names |
+| `tag count` | Ask for the number of tags |
+| `read TYPE INDEX [MASK]` | Read one value by its place in memory |
+| `output 1 on` | Turn an Ace 11 output on or off (`1` to `6`, or `all`) |
+| `write bit INDEX MASK on` | Turn on or off bits at any index |
+
+Settings and data:
+
+| Command | Action |
+|---------|--------|
+| `time` | Show the PLC's clock |
+| `set time [DATE TIME]` | Set the clock, by default to this computer's time |
+| `ip`, `set ip ADDRESS` | Show or set the IP address |
+| `datalog LOG [RECORD or all]` | Show a data log's setup or its records |
+| `calibrate CHANNELS CELSIUS first` | Calibrate thermocouples; repeat with `second` |
+| `send OPCODE [DATA]` | Send any other command in hex and show the raw reply |
+
+Most commands take a module number at the end, such as `status 1`. Use `help COMMAND` for
+details.
 
 `program` compiles the project and checks that the PLC is the model the project was made
 for before it changes anything. Keep the project's other files (`.viof`, `.viofs`, and so
 on) in the same directory. It also accepts a `.vCompiled` file exported by vBuilder, which
 needs no Mono or vBuilder, but then the model is not checked.
 
-From the shell, add `confirm` to approve programming:
+Commands that erase, calibrate, or update firmware ask first. From the shell, add `confirm`
+to approve them:
 
 ```bash
 ctvelocio -c connect -c 'program SimpleElevator.vio confirm' -c status
 ```
 
+### Firmware
+
+`firmware` installs a `.vbl` file from velocio.net on an Ace or Branch. It checks the whole
+file and identifies the PLC before it erases anything.
+
+> **This can ruin a PLC.** The steps were copied from vBuilder's behavior but have never been
+> tried on a real one, and it is not known whether a PLC recovers from an interrupted
+> update. Try it only on a PLC you can afford to lose.
+
 ## Protocol
 
 - [Quick reference](docs/protocol-quickref.md)
 - [Full description](docs/protocol.md)
-
-Firmware updates are described there but are not in the tool yet.
 
 ## Wireshark dissector
 
