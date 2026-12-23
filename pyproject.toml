@@ -1,0 +1,27 @@
+[project]
+name = "ctvelocio"
+version = "0.1.0"
+description = "Control and program Velocio PLCs from Linux"
+authors = [{ name = "Justin Searle", email = "justin@controlthings.io" }]
+requires-python = ">=3.11,<4"
+readme = "README.md"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
+keywords = ["Velocio", "PLC", "ICS", "control", "ControlThings"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+]
+dependencies = ["ctui>=1.0.0,<2", "serialx>=1.15.1,<2", "tabulate>=0.8.9,<0.9"]
+
+[project.urls]
+Homepage = "https://www.controlthings.io"
+Repository = "https://github.com/ControlThings-io/ctvelocio"
+
+[project.scripts]
+ctvelocio = "ctvelocio.commands:main"
+
+[build-system]
+requires = ["uv_build>=0.12.3,<0.13.0"]
+build-backend = "uv_build"
