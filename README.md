@@ -79,6 +79,33 @@ ctvelocio -c connect -c 'program SimpleElevator.vio confirm' -c status
 
 Firmware updates are described there but are not in the tool yet.
 
+## Wireshark dissector
+
+[wireshark/velocio.lua](wireshark/velocio.lua) decodes this protocol in USB captures from
+usbmon (Linux) and USBPcap (Windows). It needs no setup beyond copying it to the personal
+Lua plugin folder, listed in Wireshark under **Help > About Wireshark > Folders**. To try
+it once without installing:
+
+```bash
+wireshark -X lua_script:wireshark/velocio.lua
+```
+
+The same filters work on both systems:
+
+| Filter | Shows |
+|--------|-------|
+| `velocio` | All Velocio traffic |
+| `velocio.opcode == 0xf1` | Start, stop, step, and restart |
+| `velocio.control == 2` | Stop requests |
+| `velocio.status == 0x15` | Refused requests |
+| `velocio.is_reply == 0` | Requests only |
+
+Without the dissector the bytes are in `usb.capdata`, or, in Wireshark 4.4 and later, in
+`usbcom.data.in_payload` and `usbcom.data.out_payload` if the capture includes the PLC's USB
+descriptors. Linux captures usually lack them unless the PLC was plugged in while capturing.
+
+Wireshark does not load Lua scripts when it runs as root.
+
 ## Tests
 
 ```bash
@@ -86,7 +113,7 @@ python -m unittest discover -s tests
 ```
 
 Set `CTVELOCIO_VBUILDER` and `CTVELOCIO_TEST_VIO` (an Ace 22 project) to include a real
-compile.
+compile. The Wireshark tests need `tshark` and do not run as root.
 
 ## Previous version
 
