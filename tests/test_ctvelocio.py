@@ -361,31 +361,58 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
             [item[1:3].hex() for item in self.plc.requests], ["0fff", "1fff"]
         )
 
-    async def update_firmware(self, options=""):
-        path = self.directory / "x.vbl"
-        data, records = vbl()
-        path.write_bytes(data)
-        with patch.object(commands.asyncio, "sleep"):
+    async def update_firmware(self, options="", path=None):
+        records = None
+        if path is None:
+            path = self.directory / "x.vbl"
+            data, records = vbl()
+            path.write_bytes(data)
+        with (
+            patch.object(commands, "plc_ports", self.plc.ports),
+            patch.object(commands, "SETTLE_WAIT", 0),
+        ):
             output = await self.run_command(f"firmware {quote(path)} {options} confirm")
         return output, records
 
-    async def test_firmware_sends_the_right_section(self):
+    def opcodes(self):
+        """Return the opcode of each request, without the many data records."""
+        return [item[5] for item in self.plc.requests if item[5] != 0xFB]
+
+    async def test_firmware_waits_for_the_restart(self):
+        self.plc.erase_time = 0.3
         output, records = await self.update_firmware()
         self.assertIn("4.03 installed", output)
         self.assertEqual(self.plc.firmware, records)
-        opcodes = [item[5] for item in self.plc.requests]
-        self.assertEqual(opcodes[:4], [0x14, 0xF1, 0xF9, 0xFA])
-        self.assertEqual(opcodes[-3:], [0xFD, 0xFC, 0x14])
+        self.assertEqual(
+            self.opcodes(), [0x14, 0xF1, 0xF9, 0xFA, 0xFF, 0xFD, 0xFC, 0x14]
+        )
+        self.assertEqual(self.plc.mistakes, [])
 
     async def test_firmware_failure_explains_retry(self):
         self.plc.refuse = {0xFD}
         with self.assertRaisesRegex(CommandError, "--retry ace"):
             await self.update_firmware()
-        self.assertNotIn(0xFC, [item[5] for item in self.plc.requests])
+        self.assertNotIn(0xFC, self.opcodes())
         self.plc.refuse = set()
         self.plc.requests.clear()
         await self.update_firmware("--retry ace")
-        self.assertEqual(self.plc.requests[0][5], 0xF9)
+        self.assertEqual(self.opcodes(), [0xFA, 0xFF, 0xFD, 0xFC, 0x14])
+        self.assertEqual(self.plc.mistakes, [])
+
+    async def test_firmware_retry_with_firmware_still_running(self):
+        await self.update_firmware("--retry ace")
+        self.assertEqual(self.opcodes(), [0xFA, 0xF9, 0xFA, 0xFF, 0xFD, 0xFC, 0x14])
+        self.assertEqual(self.plc.mistakes, [])
+
+    async def test_firmware_stops_if_the_erase_is_refused(self):
+        self.plc.bootloader, self.plc.refuse = True, {0xFA}
+        with (
+            patch.object(self.app, "_enter_bootloader") as enter,
+            self.assertRaisesRegex(CommandError, "refused the erase"),
+        ):
+            await self.update_firmware("--retry ace")
+        self.assertEqual(self.opcodes(), [0xFA] * 4)
+        self.assertEqual(enter.await_count, 4)
 
     async def test_firmware_rejects_unknown_plc_and_bad_file(self):
         bad = self.directory / "bad.vbl"
@@ -397,15 +424,16 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
             await self.update_firmware()
         self.assertEqual({item[5] for item in self.plc.requests}, {0x14})
 
-    async def test_reopen_never_takes_another_plc(self):
-        ports = ["/dev/other", "/dev/renamed"]
+    async def test_restart_never_takes_another_plc(self):
         self.app._open = opened = AsyncMock()
         self.app.device = "/dev/gone"
+        seen = [["/dev/other", "/dev/gone"], ["/dev/other"], ["/dev/other"]]
+        ports = AsyncMock(side_effect=[*seen, ["/dev/other", "/dev/renamed"]])
         with (
-            patch.object(commands, "plc_ports", return_value=ports),
+            patch.object(commands, "plc_ports", ports),
             patch.object(commands.asyncio, "sleep"),
         ):
-            await self.app._reopen(0, {"/dev/other"})
+            await self.app._follow_restart({"/dev/other"})
         opened.assert_awaited_once_with("/dev/renamed")
 
     @unittest.skipUnless(

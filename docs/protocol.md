@@ -467,7 +467,9 @@ it is.
 2. For each module, last expansion first and the CPU last:
    1. `F9` starts the bootloader. The USB port closes and comes back; vBuilder waits
       700 ms.
-   2. `FA` erases the firmware. If it is refused, send `F9` again.
+   2. `FA` erases the firmware. If it is refused, the old firmware is still running. By
+      its code, vBuilder then sends `F9` again; in the captures below it only waited for
+      the port to come back and repeated `FA`.
    3. Send the records: `FF`, `FB`…, `FD`.
    4. `FC` starts the new firmware. The USB port closes again; wait about 2 s.
 
@@ -491,3 +493,7 @@ known. In a reply to `FB`, 7 rises by one with each record; 8 to 10 are not unde
 In both captures the PLC accepted `F9` at once and refused a `FA` sent 50 ms later, because
 it had not restarted yet. Its USB port was back after about 3 s. The erase took 0.7 to 3 s
 and each data record about 3 ms.
+
+So after `F9` and after `FC`, ctvelocio waits for the port to go away and come back before
+it sends anything. It sends `F9` only to a PLC that has just refused `FA` or has not been
+asked yet, because what a running bootloader does with `F9` is not known.

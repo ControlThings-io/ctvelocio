@@ -5,6 +5,7 @@ mix replies or interrupt a program download.
 """
 
 import asyncio
+import os
 from datetime import datetime
 from importlib.metadata import version
 from ipaddress import IPv4Address
@@ -28,7 +29,9 @@ USB_ID = (0x1CBE, 0x0002)
 SERIAL_ERRORS = (OSError, ValueError, serialx.SerialException)
 PROGRAM_SUFFIXES = (".vio", ".vcompiled")
 TAG_LIMIT = 4096  # Stops a tag listing if the PLC never marks the end.
+RESTART_BEGINS = 8.0  # Seconds to wait for the USB port to go away.
 REBOOT_WAIT = 15.0  # Seconds to wait for the USB port to come back.
+SETTLE_WAIT = 0.5  # Seconds to leave the port alone once it is back.
 FAMILIES = {"ace": firmware.ACE, "branch": firmware.BRANCH}
 GUARDED = {
     protocol.ERASE_PROGRAM: "erase",
@@ -726,6 +729,8 @@ class CtvelocioApp(CtuiApp):
                 section = firmware.section_for(family, module)
                 new, records = firmware.load_firmware(file, section)
                 others = set(await plc_ports()) - {self.device}
+                if self.device.startswith("/"):  # It may be a link to the port.
+                    others.discard(os.path.realpath(self.device))
             except (protocol.ProtocolError, *SERIAL_ERRORS) as error:
                 raise CommandError(f"PLC not changed. {error}") from error
             if not retry:
@@ -734,16 +739,17 @@ class CtvelocioApp(CtuiApp):
                         protocol.PAC_CONTROL, bytes([protocol.STOP]), target
                     )
             try:
-                await self._install(records, protocol.routing(module), others)
+                route = protocol.routing(module)
+                await self._install(records, route, others, bool(retry))
             except (protocol.ProtocolError, *SERIAL_ERRORS) as error:
                 name = next(key for key, value in FAMILIES.items() if value == family)
                 raise CommandError(
                     f"Firmware update failed: {error}. The PLC may have no working "
-                    f"firmware. Leave it powered and run the command again with "
-                    f"--retry {name}."
+                    f"firmware. Leave it powered, connect again if needed, and run the "
+                    f"command with --retry {name}."
                 ) from error
             try:
-                await self._reopen(2.0, others)
+                await self._follow_restart(others)
                 found = await protocol.read_module(self.session, module)
             except (protocol.ProtocolError, *SERIAL_ERRORS) as error:
                 raise CommandError(
@@ -753,19 +759,16 @@ class CtvelocioApp(CtuiApp):
             return f"Firmware {new} installed. PLC reports {found.firmware}"
 
     async def _install(
-        self, records: list[tuple[int, bytes]], route: int, others: set[str]
+        self,
+        records: list[tuple[int, bytes]],
+        route: int,
+        others: set[str],
+        in_bootloader: bool,
     ) -> None:
         """Erase the firmware, send each record, and start the new firmware."""
-        await self._enter_bootloader(route, others)
-        erase = protocol.frame(protocol.ERASE_FIRMWARE, route=route)
-        for attempt in range(5):
-            try:
-                await protocol.exchange(self.session, erase, attempts=1)
-                break
-            except (protocol.ProtocolError, *SERIAL_ERRORS):
-                if attempt == 4:
-                    raise
-                await self._enter_bootloader(route, others)
+        if not in_bootloader:
+            await self._enter_bootloader(route, others)
+        await self._erase_firmware(route, others)
         for number, (opcode, payload) in enumerate(records, 1):
             self._show(f"Installing firmware: {number} of {len(records)}")
             request = protocol.frame(opcode, payload, route)
@@ -776,44 +779,66 @@ class CtvelocioApp(CtuiApp):
         except (protocol.ProtocolError, *SERIAL_ERRORS):
             pass  # The restart can cut off the reply. Identifying it is the test.
 
-    async def _enter_bootloader(self, route: int, others: set[str]) -> None:
-        """Start the bootloader and follow the USB port as it comes back.
+    async def _erase_firmware(self, route: int, others: set[str]) -> None:
+        """Erase the firmware, starting the bootloader first if it is not running.
 
-        Its reply can be lost in the restart, and a PLC already in the bootloader
-        may not answer. The erase that follows shows whether it worked.
+        Only running firmware refuses to be erased, so only then is it safe to ask for
+        the bootloader. Silence can mean that a slow erase is still going on.
         """
+        erase = protocol.frame(protocol.ERASE_FIRMWARE, route=route)
+        accept = (protocol.ACK, protocol.NAK)
+        failure: Exception = protocol.ProtocolError("The PLC refused the erase")
+        for _ in range(4):
+            try:
+                reply = await protocol.exchange(
+                    self.session, erase, attempts=1, accept=accept
+                )
+            except protocol.ProtocolError as error:
+                failure = error
+                continue
+            if reply[6] == protocol.ACK:
+                return
+            await self._enter_bootloader(route, others)
+        raise failure
+
+    async def _enter_bootloader(self, route: int, others: set[str]) -> None:
+        """Start the bootloader and follow the USB port as it comes back."""
         try:
             start = protocol.frame(protocol.ACTIVATE_BOOTLOADER, route=route)
             await protocol.exchange(self.session, start, attempts=1)
         except (protocol.ProtocolError, *SERIAL_ERRORS):
-            pass
-        await self._reopen(0.7, others)
+            pass  # The restart can cut off the reply. The erase shows if it worked.
+        await self._follow_restart(others)
 
-    async def _reopen(self, wait: float, others: set[str]) -> None:
-        """Close the port, then open it again once the PLC has restarted.
+    async def _follow_restart(self, others: set[str]) -> None:
+        """Close the port, wait for the PLC to restart, and open the port again.
 
-        The port can come back under another name. Never take one of the other
-        PLCs, which were connected before the restart, for this one.
+        An Ace 11 keeps answering for a while before its port goes away, and the port
+        is back about 3 s after the request. It can come back under another name.
+        Never take one of the other PLCs, which were connected before, for this one.
         """
         device = self.device
         try:
             await self._close()
         except SERIAL_ERRORS:
             pass  # The device is already gone.
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + REBOOT_WAIT
+        clock = asyncio.get_running_loop().time
+        deadline = clock() + RESTART_BEGINS
+        while clock() < deadline and set(await plc_ports()) - others:
+            await asyncio.sleep(0.05)
+        deadline = clock() + REBOOT_WAIT
         while True:
-            await asyncio.sleep(wait)
             try:
-                new = set(await plc_ports()) - others - {device}
-                if len(new) == 1 and not Path(device).exists():
-                    device = new.pop()
-                await self._open(device)
+                found = set(await plc_ports()) - others
+                if len(found) != 1:
+                    raise OSError(f"{device} did not come back after the restart")
+                await asyncio.sleep(SETTLE_WAIT)
+                await self._open(found.pop())
                 return
             except SERIAL_ERRORS:
-                if loop.time() > deadline:
+                if clock() > deadline:
                     raise
-            wait = 0.3
+            await asyncio.sleep(0.1)
 
     @command(
         arguments={

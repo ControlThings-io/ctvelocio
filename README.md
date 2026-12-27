@@ -124,8 +124,8 @@ ctvelocio -c connect -c 'program SimpleElevator.vio confirm' -c status
 `firmware` installs a `.vbl` file from velocio.net on an Ace or Branch. It checks the whole
 file and identifies the PLC before it erases anything.
 
-> **This can ruin a PLC.** The steps were copied from vBuilder's behavior but have never been
-> tried on a real one, and it is not known whether a PLC recovers from an interrupted
+> **This can ruin a PLC.** The requests match USB captures of vBuilder updating an Ace 11,
+> but this command has never been tried on a real one, and it is not known whether a PLC recovers from an interrupted
 > update. Try it only on a PLC you can afford to lose.
 
 ## Protocol

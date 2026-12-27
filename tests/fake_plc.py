@@ -4,8 +4,10 @@ It shows that the tool follows the documented protocol. Replies whose layout was
 on a real Ace 11 with firmware 4.04 are copied from it.
 """
 
+import contextlib
 import socket
 import threading
+import time
 
 
 class FakePlc:
@@ -25,6 +27,12 @@ class FakePlc:
         self.ip = bytes([192, 168, 1, 10])
         self.value = b"\1"  # Bytes of the value that Read Data returns.
         self.firmware: list[bytes] | None = None  # Records, once erased.
+        self.bootloader = False
+        self.listed = True  # Whether the computer sees the USB port.
+        self.restart_times = 0.1, 0.3  # Until the port goes away, and until it returns.
+        self.erase_time = 0.0
+        self.mistakes: list[bytes] = []  # What a real bootloader was never sent.
+        self.connection: socket.socket | None = None
         self.silent = 0  # Number of requests to ignore.
         self.refuse: set[int] = set()  # Opcodes to answer with NAK.
         self.corrupt_checksum = False
@@ -50,6 +58,7 @@ class FakePlc:
                 if self.closing:
                     return
                 try:
+                    self.connection = connection
                     self._converse(connection)
                 except OSError:
                     pass  # The connection was reset.
@@ -67,7 +76,44 @@ class FakePlc:
                     continue
                 connection.sendall(self._answer(request))
 
+    async def ports(self):
+        """Stand in for commands.plc_ports."""
+        return [self.path] if self.listed else []
+
+    def _restart(self, bootloader):
+        """Drop off the bus after a while and come back, as a real PLC does."""
+
+        def leave():
+            self.listed, self.bootloader = False, bootloader
+            with contextlib.suppress(OSError):  # The tool may have closed it already.
+                self.connection.shutdown(socket.SHUT_RDWR)
+
+        def come_back():
+            self.listed = True
+
+        for delay, action in zip(self.restart_times, (leave, come_back), strict=True):
+            threading.Timer(delay, action).start()
+
+    def _answer_bootloader(self, request):
+        """Answer with the header a real Ace 11 bootloader uses."""
+        opcode, status, tail = request[5], 0x06, b""
+        if opcode in self.refuse:
+            status = 0x15
+        elif opcode == 0xFA:
+            time.sleep(self.erase_time)
+            self.firmware = []
+        elif opcode in (0xFF, 0xFB, 0xFD):
+            self.firmware.append(request[5:])
+            tail = b"\0\0\0\0" if opcode == 0xFB else b""
+        elif opcode == 0xFC:
+            self._restart(bootloader=False)
+        else:
+            self.mistakes.append(request)
+        return bytes([0x56, 0xFF, 0, 7 + len(tail), 0x6A, opcode, status]) + tail
+
     def _answer(self, request):
+        if self.bootloader:
+            return self._answer_bootloader(request)
         opcode, payload, status, data = request[5], request[6:], 0x06, b""
         if opcode in self.refuse:
             status = 0x15
@@ -130,10 +176,10 @@ class FakePlc:
                 self.ip = payload[1:5]
             else:
                 status, data = 0x02, self.ip
-        elif opcode == 0xFA:
-            self.firmware = []
-        elif opcode in (0xFF, 0xFB, 0xFD):
-            self.firmware.append(request[5:])
+        elif opcode == 0xF9:
+            self._restart(bootloader=True)
+        elif opcode in (0xFA, 0xFB, 0xFC, 0xFD, 0xFF):
+            status, data = 0x15, b"\xff"  # Only the bootloader accepts these.
         reply = b"\x56" + request[1:3] + b"\0\0" + bytes([opcode, status]) + data
         length = 0 if self.zero_length else len(reply)
         return reply[:4] + bytes([length]) + reply[5:]
