@@ -111,6 +111,8 @@ on the Windows PLC that day, and none was refused. ModemManager was stopped for 
 - An update interrupted after the erase.
 - Whether ModemManager disturbs an update on Linux. At a plug-in it took 4 s to decide that
   the PLC is not a modem.
+- Whether the rule from `ctvelocio sysconfig` keeps ModemManager away from a real PLC. The
+  command was tested in a container, and `udevadm verify` accepts the rule.
 - `calibrate`, data logs, error entries, a live fault, subroutine tags (`0B`), Q1000,
   Branch, and expansion modules.
 - ctui drops backslashes that are not in quotes, which affects Windows paths.

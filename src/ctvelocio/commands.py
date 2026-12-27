@@ -6,6 +6,7 @@ mix replies or interrupt a program download.
 
 import asyncio
 import os
+import sys
 from datetime import datetime
 from importlib.metadata import version
 from ipaddress import IPv4Address
@@ -23,7 +24,7 @@ from ctui import (
 )
 from tabulate import tabulate
 
-from ctvelocio import compiler, firmware, protocol
+from ctvelocio import compiler, firmware, protocol, sysconfig
 
 USB_ID = (0x1CBE, 0x0002)
 SERIAL_ERRORS = (OSError, ValueError, serialx.SerialException)
@@ -115,6 +116,10 @@ class CtvelocioApp(CtuiApp):
     version = version("ctvelocio")
     description = "Control and program Velocio PLCs"
     prompt = "ctvelocio> "
+    cli_help_intro = (
+        "Run without arguments to open the interactive UI.\n"
+        "Run ctvelocio sysconfig once on Linux, to keep ModemManager away from the PLC."
+    )
     app_id = "io.controlthings.ctvelocio"
 
     def __init__(self, **kwargs):
@@ -128,6 +133,11 @@ class CtvelocioApp(CtuiApp):
     def connection_status(self) -> str:
         """Return the connected device for the status bar."""
         return f"Connection: {self.device or 'disconnected'}"
+
+    def on_ready(self) -> None:
+        """Show a problem with this computer's setup when the screen opens."""
+        if warning := sysconfig.warning():
+            self.layout.set_output(warning)
 
     async def on_stop(self) -> None:
         """Release the serial port on exit."""
@@ -921,7 +931,12 @@ class CtvelocioApp(CtuiApp):
 
 
 def main() -> None:
-    """Run the interactive UI, or commands given on the command line."""
+    """Run the interactive UI, commands given on the command line, or sysconfig."""
+    arguments = sys.argv[1:]
+    if arguments[:1] == ["sysconfig"]:
+        raise SystemExit(sysconfig.main(arguments[1:]))
+    if arguments and (warning := sysconfig.warning()):
+        print(warning, file=sys.stderr)
     CtvelocioApp().run()
 
 

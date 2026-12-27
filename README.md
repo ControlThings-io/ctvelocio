@@ -14,7 +14,13 @@ hardware, so test on a PLC that is not controlling anything first.
 ```bash
 uv tool install .            # or: python -m pip install .
 sudo usermod -aG dialout $USER   # Linux only: serial port access; log in again after
+ctvelocio sysconfig              # Linux only: keeps ModemManager away from the PLC
 ```
+
+On Linux, ModemManager checks new serial ports for modems and can send data to a PLC.
+`sysconfig` shows a udev rule that prevents this, asks, and installs it with `sudo`. Until
+then, ctvelocio warns at startup if ModemManager is running. To undo it, delete
+`/etc/udev/rules.d/70-ctvelocio.rules`.
 
 ### To load `.vio` projects (Linux only)
 
@@ -131,9 +137,8 @@ afterwards.
 > model, version, or system has been tried, and it is not known whether a PLC recovers from
 > an interrupted update.
 
-On Linux, stop ModemManager first with `sudo systemctl stop ModemManager`, and start it again
-afterwards. It checks new serial ports for modems, and the PLC's port reappears just before
-the erase. Its effect on an update has not been tested.
+On Linux, run `ctvelocio sysconfig` first, because the PLC's port reappears just before the
+erase and ModemManager would check it then. Its effect on an update has not been tested.
 
 ## Protocol
 
