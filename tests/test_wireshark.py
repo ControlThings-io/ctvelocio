@@ -192,6 +192,34 @@ class DissectorTests(unittest.TestCase):
         )
         self.assertEqual(lines, ["Buzzer;1;0x0004"])
 
+    def test_tag_name_replies(self):
+        element = bytes.fromhex("010000010001 0000ffffc301")
+        lines = self.dissect(
+            (IN, reply(0x0A, b"\0\x07" + b"Buzzer".ljust(16) + element)),
+            (IN, reply(0x0A, b"\0\x15" + b"\xff" * 28)),
+            (IN, reply(0x0B, b"\0\x01" + b"\xff" * 30)),
+            fields=["velocio.index", "velocio.name", "_ws.col.Info"],
+        )
+        self.assertEqual(
+            [" ".join(line.split()) for line in lines],
+            [
+                '7;Buzzer;Reply Read Tagname: "Buzzer", OK',
+                "21;;Reply Read Tagname: index 21, unused, OK",
+                "1;;Reply Read Subroutine Tag Definition: index 1, unused, OK",
+            ],
+        )
+
+    def test_bootloader_reply(self):
+        """These replies are from a real Ace 11."""
+        for capture in CAPTURES:
+            lines = self.dissect(
+                (IN, bytes.fromhex("56ff000b6afb06600017ae")),
+                (IN, bytes.fromhex("56ff000706fa06")),
+                capture=capture,
+                fields=["velocio.opcode", "velocio.status", "_ws.expert.message"],
+            )
+            self.assertEqual(lines, ["0xfb;0x06;", "0xfa;0x06;"])
+
     def test_split_frame_is_reassembled(self):
         for capture in CAPTURES:
             with self.subTest(capture=capture):

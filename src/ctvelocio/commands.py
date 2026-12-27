@@ -51,6 +51,16 @@ MODULE = Argument(
 )
 
 
+class HexByte(bytes):
+    """One byte in hex. HexBytes would take 0B for the start of a binary number."""
+
+    def __new__(cls, text: str | bytes) -> "HexByte":
+        """Convert text, keeping bytes as they are."""
+        if isinstance(text, str):
+            text = bytes.fromhex(text.lower().removeprefix("0x"))
+        return super().__new__(cls, text)
+
+
 class Number(int):
     """A whole number typed in decimal, or in hexadecimal with 0x."""
 
@@ -329,14 +339,15 @@ class CtvelocioApp(CtuiApp):
 
     @command(arguments={"module": MODULE})
     async def breakpoints(self, module: int = 0) -> str:
-        """Read the breakpoints as raw bytes.
-
-        The layout of this reply is not documented, so it is not decoded.
-        """
+        """List the rungs that have breakpoints."""
         payload = b"\0" + protocol.NO_ENTRY * 2 * protocol.MAX_BREAKPOINTS
         async with self._lock:
-            reply = await self._ask(protocol.BREAKPOINTS, payload, module)
-        return f"Breakpoint data: {reply[7:].hex(' ') or 'none'}"
+            rungs = await self._ask(
+                protocol.BREAKPOINTS, payload, module, protocol.parse_breakpoints
+            )
+        if not rungs:
+            return "No breakpoints"
+        return f"Breakpoints at rungs {', '.join(map(str, rungs))}"
 
     @command(
         arguments={
@@ -370,7 +381,10 @@ class CtvelocioApp(CtuiApp):
 
     @command(arguments={"module": MODULE})
     async def tags(self, module: int = 0) -> str:
-        """List the PLC's tag names, asking for each in turn."""
+        """List the PLC's global tags, asking for each in turn.
+
+        TYPE, INDEX, and MASK are what the read command needs for that tag.
+        """
         return await self._names(protocol.READ_TAG_NAME, module)
 
     @command(arguments={"module": MODULE})
@@ -399,34 +413,25 @@ class CtvelocioApp(CtuiApp):
                     break
                 if found is None:
                     break
-                rows.append((index, found[0], found[1].hex(" ")))
+                name, data = found
+                described = () if subroutine else protocol.describe_tag(data)
+                rows.append((index, name, *described, data.hex(" ")))
             else:
                 note = f"\n\nStopped after {TAG_LIMIT} tags"
         if not rows:
             return "No tags"
-        table = tabulate(
-            rows, headers=["TAG", "NAME", "OTHER DATA"], disable_numparse=True
-        )
-        return table + note
+        kinds = [] if subroutine else ["TYPE", "INDEX", "MASK"]
+        headers = ["TAG", "NAME", *kinds, "RAW DATA"]
+        return tabulate(rows, headers=headers, disable_numparse=True) + note
 
     @command(arguments={"module": MODULE})
     async def tag_count(self, module: int = 0) -> str:
-        """Ask the PLC how many tags it has.
-
-        Send AC and F8, the two requests that may answer this. Neither reply is
-        documented, so the bytes are shown with the number they would make.
-        """
-        lines = []
+        """Show how many global tags the PLC has."""
         async with self._lock:
-            for opcode in (protocol.READ_GENERAL_DATA, protocol.READ_TAG_COUNT):
-                try:
-                    data = (await self._ask(opcode, module=module))[7:]
-                except CommandError as error:
-                    lines.append(str(error))
-                    continue
-                count = f" (= {int.from_bytes(data[:2], 'big')})" if data else ""
-                lines.append(f"{opcode:02X}: {data.hex(' ') or 'no data'}{count}")
-        return "\n".join(lines)
+            count = await self._ask(
+                protocol.READ_GENERAL_DATA, b"", module, protocol.parse_count
+            )
+        return f"{count} global tags"
 
     @command(
         arguments={
@@ -567,6 +572,8 @@ class CtvelocioApp(CtuiApp):
             setup = await self._ask(
                 protocol.READ_LOG_SETUP, bytes([log]), module, protocol.LogSetup.parse
             )
+            if setup.records == 0xFFFF:
+                return f"Data log {log} is not set up"
             if not record:
                 return (
                     f"Data log {setup.log}: {setup.records} records of "
@@ -642,7 +649,7 @@ class CtvelocioApp(CtuiApp):
         }
     )
     async def send(
-        self, opcode: HexBytes, data: HexBytes = HexBytes(b""), module: int = 0
+        self, opcode: HexByte, data: HexBytes = HexBytes(b""), module: int = 0
     ) -> str:
         """Send any command as raw bytes and show the whole reply.
 

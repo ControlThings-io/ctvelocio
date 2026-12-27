@@ -1,7 +1,7 @@
 # Velocio protocol: quick reference
 
 Details, sources, and open questions are in [protocol.md](protocol.md).
-Nothing here has been tested against a real PLC yet.
+Some of it has been tested on Ace 11 PLCs with firmware 4.04.
 
 ## Link
 
@@ -48,9 +48,9 @@ Payloads follow the opcode. Reply offsets count from the start of the frame.
 
 | Action | Opcode and payload | Reply |
 |--------|--------------------|-------|
-| Read tag name | `0A`, tag number u16 from 1 | Name in 8–23; `FFFF` at 8 = end |
-| Read subroutine tag | `0B`, number u16 from 1 | Name in 8–27; `FFFF` at 28 = end |
-| Count tags | `AC` | Layout not known |
+| Read tag name | `0A`, tag number u16 from 1 | Name in 9–24, element from 25; `FFFF` at 9 = end |
+| Read subroutine tag | `0B`, number u16 from 1 | Name in 9–28; `FFFF` at 9 = end |
+| Count global tags | `AC` | 7–9 |
 | Read a value | `10 FF 0000 01 0000`, words u8, type u8, `00`, index u16, [mask u16] | Value from 11 |
 | Set a bit | `11 01 0001 0000 09 01 00`, index u16, mask u16, `0000`, `01` or `00` | |
 | Error log | `40` | 7 errors, 8 warnings, then rung u16, object u16, code u8 |
@@ -58,7 +58,7 @@ Payloads follow the opcode. Reply offsets count from the start of the frame.
 | Data log setup / record | `94`, log u8 / `95`, log u8, record u16 | See §5.10 of the full description |
 | Erase program | `AA` | |
 | Set / clear breakpoints | `F4 01`, six × (rung + 1 u16, `FFFF`); unused `FFFF FFFF` | |
-| Read breakpoints | `F4 00`, 24 × `FF` | Layout not known |
+| Read breakpoints | `F4 00`, 24 × `FF` | From 7, as sent |
 | Call stack | `F5` | 7 = depth *n*, then *n* + 1 × (rung u16, object u16) |
 | Program checksum | `F7` | 7–10, low word first |
 | Read IP | `FE 02 FFFFFFFF FC` | Byte 6 is `02`, address in 7–10 |
@@ -87,4 +87,4 @@ Types of global tags: `01` bit, `11` u8, `21` u16, `31` i16, `41` i32, `51` floa
 - **`.vCompiled`**: the frames above, ready to send. `4 bytes ignored | u32 count |
   count × (u8 size, frame)`. Fill in byte 4 (length) of each frame before sending.
 - **`.vbl`**: firmware. `F1 02` stop, `F9` bootloader, `FA` erase, `FF`/`FB` data,
-  `FD` verify, `FC` start.
+  `FD` verify, `FC` start. The bootloader's replies have the length in byte 3, not 4.

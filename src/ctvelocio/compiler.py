@@ -9,6 +9,7 @@ import asyncio
 import os
 import shutil
 import signal
+import sys
 import tempfile
 import xml.etree.ElementTree as ElementTree
 from importlib.resources import files
@@ -33,6 +34,11 @@ class CompileError(Exception):
 
 def find_vbuilder(path: Path | None = None) -> Path:
     """Locate vBuilder.exe from an argument, $CTVELOCIO_VBUILDER, or the default."""
+    if sys.platform != "linux":
+        raise CompileError(
+            "Loading a .vio project works only on Linux. Use vBuilder to send the "
+            "program to a file, then load that .vCompiled file."
+        )
     chosen = path or Path(os.environ.get("CTVELOCIO_VBUILDER") or DEFAULT_VBUILDER)
     chosen = chosen.expanduser().absolute()
     if not chosen.is_file():

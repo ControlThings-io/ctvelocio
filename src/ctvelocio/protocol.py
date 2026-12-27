@@ -32,7 +32,6 @@ BREAKPOINTS = 0xF4
 READ_CALL_STACK = 0xF5
 WRITE_CHECKSUM = 0xF6
 READ_CHECKSUM = 0xF7
-READ_TAG_COUNT = 0xF8
 ACTIVATE_BOOTLOADER = 0xF9
 ERASE_FIRMWARE = 0xFA
 WRITE_FIRMWARE = 0xFB
@@ -44,6 +43,7 @@ FIRST_FIRMWARE = 0xFF
 START, STOP, STEP_INTO, STEP_OUT, STEP_OVER, RESTART = range(1, 7)
 RUN_MODE, DEBUG_MODE = 1, 2
 MAX_BREAKPOINTS = 6
+MAX_STALE_INPUT = 65536  # Bytes to throw away before giving up on a PLC.
 NO_ENTRY = b"\xff\xff"
 
 SLOW_REQUESTS = {ERASE_PROGRAM, ACTIVATE_BOOTLOADER, ERASE_FIRMWARE}
@@ -277,13 +277,42 @@ def breakpoint_payload(rungs: list[int]) -> bytes:
 
 
 def parse_name(reply: bytes, subroutine: bool = False) -> tuple[str, bytes] | None:
-    """Return (name, bytes after the name), or None at the end of the list."""
-    size = 20 if subroutine else 16
-    if reply[8:10] == NO_ENTRY or (subroutine and reply[28:30] == NO_ENTRY):
+    """Return (name, bytes after the name), or None for an unused entry.
+
+    Stop at the first unused entry: a PLC does not check the tag number, and answers
+    larger ones with whatever is in its memory there.
+    """
+    end = 9 + (20 if subroutine else 16)
+    _need(reply, end)
+    if reply[9:11] == NO_ENTRY:
         return None
-    _need(reply, 8 + size)
-    name = reply[8 : 8 + size].rstrip(b"\0\xff ").decode("ascii", "replace")
-    return name, reply[8 + size :]
+    return reply[9:end].rstrip(b"\0\xff ").decode("ascii", "replace"), reply[end:]
+
+
+def describe_tag(element: bytes) -> tuple[str, str, str]:
+    """Return (type, index, mask) as the read command wants them, or blanks."""
+    kinds = {code: kind for kind, (code, _) in VALUE_TYPES.items()}
+    if len(element) < 6 or element[0] not in kinds:
+        return "", "", ""  # Local, array, or by reference: not one global value.
+    kind = kinds[element[0]]
+    mask = f"{_word(element, 4):#06x}" if kind == "bit" else ""
+    return kind, str(_word(element, 2)), mask
+
+
+def parse_count(reply: bytes) -> int:
+    """Return the number of global tags from a General Program Data Read reply."""
+    _need(reply, 10)
+    return int.from_bytes(reply[7:10], "big")
+
+
+def parse_breakpoints(reply: bytes) -> list[int]:
+    """Return the rungs that have breakpoints, numbered as in Read Status.
+
+    An unused entry is FFFF, and what follows it varies.
+    """
+    _need(reply, 7 + 4 * MAX_BREAKPOINTS)
+    rungs = [_word(reply, 7 + 4 * number) for number in range(MAX_BREAKPOINTS)]
+    return [rung - 1 for rung in rungs if rung not in (0, 0xFFFF)]
 
 
 def clock_payload(when: datetime) -> bytes:
@@ -389,6 +418,15 @@ async def _read_some(session, wait: float) -> bytes:
     return data
 
 
+def _reply_length(buffer: bytes) -> int:
+    """Return the stated length of a reply, or 0 if it does not say.
+
+    The bootloader puts the length in byte 3, which is zero in other replies.
+    """
+    length = buffer[3] or buffer[4]
+    return length if length >= MIN_REPLY else 0
+
+
 async def _receive(session, opcode: int, timeout: float) -> bytes | None:
     """Return the reply to opcode, or None at the deadline.
 
@@ -403,7 +441,7 @@ async def _receive(session, opcode: int, timeout: float) -> bytes | None:
         start = buffer.find(MAGIC)
         del buffer[: start if start >= 0 else len(buffer)]
         while len(buffer) >= MIN_REPLY:
-            length = buffer[4] if buffer[4] >= MIN_REPLY else 0
+            length = _reply_length(buffer)
             if chunk and (not length or len(buffer) < length):
                 break  # More may follow.
             size = min(length or len(buffer), len(buffer))
@@ -428,8 +466,11 @@ async def exchange(
     timeout = 5.0 if opcode in SLOW_REQUESTS else 1.0
     failure = ""
     for _ in range(attempts):
-        while await _read_some(session, 0.001):
-            pass
+        stale = 0
+        while chunk := await _read_some(session, 0.001):
+            stale += len(chunk)
+            if stale > MAX_STALE_INPUT:
+                break  # A confused PLC can repeat itself until the next request.
         async with asyncio.timeout(timeout):
             await session.write(request)
         reply = await _receive(session, opcode, timeout)

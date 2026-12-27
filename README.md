@@ -1,21 +1,21 @@
 # ControlThings Velocio
 
-`ctvelocio` controls and programs Velocio PLCs from Linux over USB: start, stop,
+`ctvelocio` controls and programs Velocio PLCs over USB: start, stop,
 restart, and load a `.vio` project. It has an interactive terminal UI and a
 command-line interface, both built with
 [ctui](https://github.com/ControlThings-io/ctui).
 
-> **Not yet tested on a real PLC.** It has been tested only against a simulated one.
+> **Testing on real PLCs has only begun**, with the Ace 11 on Linux and macOS.
 > Try it first on a PLC that is not controlling anything.
 
 ## Install
 
 ```bash
 uv tool install .            # or: python -m pip install .
-sudo usermod -aG dialout $USER   # access to the serial port; log in again after
+sudo usermod -aG dialout $USER   # Linux only: serial port access; log in again after
 ```
 
-### To load `.vio` projects
+### To load `.vio` projects (Linux only)
 
 A `.vio` file is source code, and only Velocio's vBuilder can compile it. ctvelocio runs
 vBuilder's compiler for you, without its window, so it needs Mono and your own copy of
@@ -71,7 +71,7 @@ Debugging:
 | `step into`, `step out`, `step over` | Step through the program |
 | `set breakpoints 3,7` | Replace all breakpoints (six at most) |
 | `clear breakpoints` | Remove all breakpoints |
-| `breakpoints` | Read the breakpoints, as raw bytes |
+| `breakpoints` | List the breakpoints |
 | `callstack` | Show the rung and object at each level |
 | `errors` | Show the error and warning log |
 | `checksum` | Show the program's checksum |
@@ -80,8 +80,8 @@ Tags and outputs:
 
 | Command | Action |
 |---------|--------|
-| `tags`, `subroutine tags` | List tag names |
-| `tag count` | Ask for the number of tags |
+| `tags`, `subroutine tags` | List tags, with what `read` needs for each |
+| `tag count` | Show the number of global tags |
 | `read TYPE INDEX [MASK]` | Read one value by its place in memory |
 | `output 1 on` | Turn an Ace 11 output on or off (`1` to `6`, or `all`) |
 | `write bit INDEX MASK on` | Turn on or off bits at any index |

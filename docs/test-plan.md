@@ -1,0 +1,84 @@
+# Hardware and cross-platform test plan
+
+Goal: find out whether ctvelocio works on real PLCs from Linux, Windows, and macOS, fix
+what does not, and correct `protocol.md` wherever a real PLC disagrees with it.
+
+## Machines
+
+| | Linux laptop | Windows laptop | Mac |
+|---|---|---|---|
+| System | Aurora (Fedora 45), x86-64 | Windows 11, x86-64 | macOS 15.8, arm64 |
+| Access | Local | SSH, standard user | SSH, standard user |
+| PLC seen on 2026-12-26 | No | Yes, `COM3` | No |
+| Already there | uv, podman, tshark, usbmon access | Git, vBuilder 1.9.0.0, Wireshark | Git, Python 3.9 |
+| To install (no admin needed) | Mono, in a container | uv, Python | uv, Python |
+
+## Rules
+
+- Each stage must pass on a PLC before the next one starts on it.
+- Record the starting state of each PLC first: `info`, `status`, `checksum`, `tags`, `time`,
+  `ip`, `errors`. Restore the clock and IP address afterwards.
+- Before `erase` or `program`, that PLC must be cleared for overwriting. ctvelocio cannot
+  back up a program.
+- If a PLC stops answering, stop testing it. Nobody is there to turn it off and on.
+- Save every command, its output, and the raw bytes. On Linux also capture with usbmon.
+
+## Stages
+
+### 0. Without a PLC
+
+| Test | Linux | Windows | Mac |
+|---|:-:|:-:|:-:|
+| Install from a clean copy; `ctvelocio --help` | x | x | x |
+| Unit tests | x | x | x |
+| Python 3.11 and the newest version | x | x | x |
+| Replay the replies in the two 2023 firmware captures through the parser | x | | |
+| Dissector tests with `tshark` | x | x | |
+| Compile a `.vio` project under Mono, in a Debian or Ubuntu container | x | | |
+| Clear error when `.vio` is not supported on this system | | x | x |
+
+### 1. Read only
+
+`devices`, `connect` with and without a device, `info`, `status`, `checksum`, `errors`,
+`callstack`, `breakpoints`, `tags`, `subroutine tags`, `tag count`, `read` for each type,
+`time`, `ip`, `datalog 0`, `send F3`, `close`.
+
+Also: connect twice, connect to a missing port, a port held by another program, 500 `status`
+requests in a row (errors and response time), and reconnecting after `close`.
+On Linux, check whether ModemManager holds the port just after it appears.
+
+### 2. Run state and settings that can be restored
+
+- `stop`, `start`, `restart`, and the aliases; confirm each with `status`.
+- `mode debug`, `set breakpoints`, `step into`, `step out`, `step over`, `clear breakpoints`,
+  `mode run`. This should reveal the unknown layout of the breakpoint reply.
+- `set time` and `set ip`, then restore both.
+
+### 3. Outputs
+
+`output 1` to `6` and `all`, on and off, plus `write bit`. Read each one back with
+`read bit`. The program may overwrite an output on its next scan, so repeat while stopped.
+
+### 4. Replace the program
+
+- `program` with a `.vCompiled` file from each system; check the checksum and tag names.
+- `program` with a `.vio` project from Linux.
+- Compare ctvelocio's compiled output with vBuilder's own for the same project.
+- `erase`, then `status`, `tags`, and `program` again.
+- A project for the wrong model must be refused with the PLC unchanged.
+
+### 5. Firmware: only if approved, on one PLC, last
+
+Reinstall the version already on it, from Linux, while capturing. If it fails, retry once
+with `--retry`, then stop.
+
+### Not tested
+
+- `calibrate`: the old calibration cannot be read, so it could not be restored.
+- Terminal UI by eye: only a scripted start, one command, and exit on each system.
+- Q1000 and expansion modules, unless one is connected.
+
+## Result
+
+A results table by command and system, fixes with tests, and updates to `README.md` and the
+evidence table in `protocol.md`.

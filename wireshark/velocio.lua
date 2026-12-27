@@ -58,6 +58,7 @@ local ROUTES = {
   [0x101f] = "Module 12", [0x110f] = "Module 13", [0x111f] = "Module 14",
   [0x0000] = "Raptor module 1", [0x0001] = "Raptor module 2", [0x0002] = "Raptor module 3",
   [0x0003] = "Raptor module 4", [0x0004] = "Raptor module 5",
+  [0xff00] = "Bootloader",
 }
 
 local f = {}
@@ -68,6 +69,7 @@ field("magic", "uint8", "Magic", base.HEX)
 field("routing", "uint16", "Routing", base.HEX, ROUTES)
 field("zero", "uint8", "Zero", base.HEX)
 field("length", "uint8", "Length", base.DEC)
+field("boot_byte", "uint8", "Bootloader byte, meaning not known", base.HEX)
 field("opcode", "uint8", "Opcode", base.HEX, OPCODES)
 field("status", "uint8", "Status", base.HEX, STATUSES)
 field("is_reply", "bool", "Reply")
@@ -151,11 +153,17 @@ local function match(frame, number, time, device, is_reply)
   frame.number = number
 end
 
+-- The bootloader puts the length in byte 3, which is zero in all other frames.
+local function stated_size(data, position)
+  local bootloader = data:byte(position + 4)
+  return bootloader ~= 0 and bootloader or data:byte(position + 5)
+end
+
 -- Split one USB transfer into frames, joining it to an unfinished frame if there is one.
 -- Return nil if it is not Velocio data.
 local function collect(data, number, time, key, device, is_reply)
   local packet, open = { frames = {} }, pending[key]
-  if open and data:byte(1) == MAGIC and #data >= HEADER and data:byte(5) == #data then
+  if open and data:byte(1) == MAGIC and #data >= HEADER and stated_size(data, 0) == #data then
     open, pending[key] = nil, nil -- A whole new frame: the old one was never finished.
   end
   if not open and data:byte(1) ~= MAGIC then return nil end
@@ -166,7 +174,7 @@ local function collect(data, number, time, key, device, is_reply)
   local position = 0
   while position < #data and data:byte(position + 1) == MAGIC do
     local left = #data - position
-    local size = left >= 5 and data:byte(position + 5) or 0xff
+    local size = left >= 5 and stated_size(data, position) or 0xff
     if left >= HEADER and size < HEADER then size = left end -- vBuilder ignores the length.
     if size > left then
       local parts = position == 0 and open and open.parts or {}
@@ -360,10 +368,11 @@ for opcode, size in pairs({ [0x0a] = 16, [0x0b] = 20 }) do
     tree:add(f.index, tvb(6, 2))
     return "index " .. tvb(6, 2):uint()
   end)
-  on(replies, opcode, 8 + size, function(tree, tvb)
-    if opcode == 0x0a and tvb(8, 2):uint() == 0xffff then return "End of list" end
-    local name = add_name(tree, tvb(8, size))
-    if tvb:len() > 8 + size then tree:add(f.payload, tvb(8 + size)) end
+  on(replies, opcode, 9 + size, function(tree, tvb)
+    tree:add(f.index, tvb(7, 2))
+    if tvb(9, 2):uint() == 0xffff then return "index " .. tvb(7, 2):uint() .. ", unused" end
+    local name = add_name(tree, tvb(9, size))
+    if tvb:len() > 9 + size then tree:add(f.payload, tvb(9 + size)) end
     return name
   end)
 end
@@ -401,11 +410,13 @@ end
 
 local function show_frame(frame, tvb, root, is_reply)
   local tree = root:add(velocio, tvb())
-  local opcode, size = tvb(5, 1):uint(), tvb(4, 1):uint()
+  local opcode, bootloader = tvb(5, 1):uint(), tvb(3, 1):uint() ~= 0
+  local size = tvb(bootloader and 3 or 4, 1):uint()
   tree:add(f.magic, tvb(0, 1))
   tree:add(f.routing, tvb(1, 2))
-  tree:add(f.zero, tvb(3, 1))
-  local length = tree:add(f.length, tvb(4, 1))
+  if not bootloader then tree:add(f.zero, tvb(3, 1)) end
+  local length = tree:add(f.length, tvb(bootloader and 3 or 4, 1))
+  if bootloader then tree:add(f.boot_byte, tvb(4, 1)) end
   if size ~= tvb:len() then length:add_proto_expert_info(e.length) end
   tree:add(f.opcode, tvb(5, 1))
   tree:add(f.is_reply, is_reply):set_generated()
@@ -504,9 +515,13 @@ local function heuristic(tvb, pinfo, root)
     local is_reply = destination == "host"
     local device = (is_reply and source or destination):gsub("%.%d+$", "")
     if not pending[(is_reply and "reply " or "request ") .. device] then
-      if tvb:len() < HEADER or tvb(0, 1):uint() ~= MAGIC or tvb(3, 1):uint() ~= 0
+      if tvb:len() < HEADER or tvb(0, 1):uint() ~= MAGIC
         or not OPCODES[tvb(5, 1):uint()] then return false end
       local route, size = tvb(1, 2):uint(), tvb(4, 1):uint()
+      if tvb(3, 1):uint() ~= 0 then
+        if route ~= 0xff00 or tvb(5, 1):uint() < 0xf9 then return false end
+        size = tvb(3, 1):uint()
+      end
       if not ROUTES[route] or size > 0 and size < HEADER then return false end
     end
   end

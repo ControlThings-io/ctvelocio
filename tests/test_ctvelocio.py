@@ -151,6 +151,22 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         self.plc.zero_length = True
         self.assertEqual(await self.run_command("info"), "Ace 22, firmware 4.03")
 
+    async def test_endless_input_does_not_hang(self):
+        session = AsyncMock()
+        session.read.return_value = bytes.fromhex("56ffff00071415") * 36
+        with self.assertRaisesRegex(protocol.ProtocolError, "no reply"):
+            await protocol.exchange(session, protocol.frame(0xF3), attempts=1)
+
+    async def test_unused_data_log(self):
+        self.plc.log_setup = bytes.fromhex("ffffff7f01")
+        self.assertIn("not set up", await self.run_command("datalog 0 all"))
+
+    async def test_bootloader_replies_are_not_delayed(self):
+        reply = bytes.fromhex("56ff000b6afb06600017ae")  # From a real Ace 11.
+        session = AsyncMock()
+        session.read.side_effect = [reply]
+        self.assertEqual(await protocol._receive(session, 0xFB, 1), reply)
+
     async def test_silence_is_retried_then_reported(self):
         self.plc.silent = 1
         self.assertIn("running", await self.run_command("status"))
@@ -197,6 +213,14 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
             await self.run_command(f"program {vio} confirm")
         self.assertEqual({item[5] for item in self.plc.requests}, {0x14})
 
+    async def test_vio_outside_linux_explains_the_alternative(self):
+        with (
+            patch.object(compiler.sys, "platform", "win32"),
+            self.assertRaisesRegex(CommandError, "PLC not changed.*vCompiled"),
+        ):
+            await self.run_command("program x.vio confirm")
+        self.assertEqual(self.plc.requests, [])
+
     def sent(self, opcode):
         """Return the payload of each request with this opcode."""
         return [item[6:].hex() for item in self.plc.requests if item[5] == opcode]
@@ -219,11 +243,14 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(checksum, "Program checksum 185801, module 0")
 
     async def test_breakpoints(self):
+        self.assertEqual(await self.run_command("breakpoints"), "No breakpoints")
+        self.plc.requests.clear()
         await self.run_command("set breakpoints 3,7")
+        self.assertIn("rungs 3, 7", await self.run_command("breakpoints"))
         await self.run_command("clear breakpoints")
-        await self.run_command("breakpoints")
+        self.assertEqual(await self.run_command("breakpoints"), "No breakpoints")
         self.assertEqual(
-            self.sent(0xF4),
+            self.sent(0xF4)[:1] + self.sent(0xF4)[2:],
             ["010004ffff0008ffff" + "f" * 32, "01" + "f" * 48, "00" + "f" * 48],
         )
         with self.assertRaisesRegex(CommandError, "at most 6"):
@@ -231,11 +258,11 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_tag_lists_stop_at_end_marker(self):
         tags = await self.run_command("tags")
-        self.assertRegex(tags, r"1 +InBitB1 +01 00 00 05\n2 +OutBitC1")
+        self.assertRegex(tags, r"1 +InBitB1 +bit +1 +0x0002 +01 00 .*\n2 +OutBitC1")
         self.assertEqual(self.sent(0x0A), ["0001", "0002", "0003", "0004"])
         self.assertIn("myTimer", await self.run_command("subroutine tags"))
         self.assertEqual(self.sent(0x0B), ["0001", "0002"])
-        self.assertIn("AC: 00 03 (= 3)", await self.run_command("tag count"))
+        self.assertEqual(await self.run_command("tag count"), "3 global tags")
 
     async def test_read_value(self):
         self.assertEqual(await self.run_command("read bit 1 0x40"), "1")
@@ -298,6 +325,10 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         output = await self.run_command("send E0 0001")
         self.assertIn("56 ff ff 00 08 e0 00 01", output)
         self.assertIn("e0 15", output)
+        self.assertIn("08 0b 00 01", await self.run_command("send 0B 0001"))
+        for text in ("send F", "send F3F3", "send G0"):
+            with self.subTest(text=text), self.assertRaises(CommandError):
+                await self.run_command(text)
         with self.assertRaisesRegex(CommandError, "erase command"):
             await self.run_command("send AA")
 

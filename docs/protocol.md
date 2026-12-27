@@ -16,7 +16,8 @@ and it is not a clean-room description. Names in `code style` such as
 | Read from vBuilder's code | Everything, unless a section says otherwise |
 | Also checked against real files | `.vCompiled` output for four Velocio tutorial projects; the v4.03 `.vbl` firmware file |
 | Reported by ControlThings from earlier work with a PLC | The use of `AC` (§5.6) |
-| Tested on a PLC with this tool | **Nothing yet** |
+| Captured from vBuilder and an Ace 11 in 2023 | The replies during a firmware update (§8) |
+| Tested with this tool on Ace 11 PLCs, firmware 4.04, in December 2026 | §5.1 to §5.3, reading values, writing bits, tag names, breakpoints, call stack, clock |
 
 ---
 
@@ -48,7 +49,8 @@ Requests and replies share one layout:
 | 5 | 1 | Opcode | The reply repeats it |
 | 6 | … | Payload | In a reply, offset 6 is the status and data starts at 7 |
 
-vBuilder never checks the length in a reply, so do not depend on it alone.
+vBuilder never checks the length in a reply, so do not depend on it alone. The bootloader
+uses a different header; see §8.3.
 
 ### 2.1 Byte order
 
@@ -87,6 +89,10 @@ vBuilder sends one request and waits for the reply before the next. It waits abo
 500 ms, or 2500 ms for `AA`, `F9`, and `FA`, then sends the request again. After
 three or more tries it pauses for 3 s and carries on. A refused request is also
 sent again. It ignores received data that does not begin with `56`.
+
+An Ace 11 answers most requests in about 1 to 2 ms. After malformed requests, one was seen
+to send the same refusal again and again until it got its next request, so limit how much
+old input you discard before sending.
 
 ## 4. Opcodes
 
@@ -225,31 +231,41 @@ from that script and has not been checked:
 `<mask>`: `01`, `02`, `04`, `08`, `10`, `20` for outputs 1 to 6; `3F` for all.
 `<value>`: `01` on, `00` off.
 
+This works on a real Ace 11: the outputs switch, and `10` reads the new value back. If the
+program is running, it may set the output again on its next scan.
+
 The bytes fit the element layout in §5.9: `09` is the length of the rest, then type `01`
 (a global bit), `00`, index `0001`, the mask, array size `0000`, and the value. So the same
 frame should set any global bit. This is an inference.
 
 ### 5.6 Read tag names (`0A`, `0B`)
 
-Payload: tag number, u16, starting at 1. The `0A` reply holds a 16-character name from
-offset 8; `FFFF` at 8–9 marks the end of the list. The `0B` reply holds a 20-character
-name from 8; `FF FF` at 28–29 marks the end. vBuilder asks for each number in turn until it
-sees the end. What follows the name is not known.
+Payload: tag number, u16, starting at 1. Both replies repeat the tag number in 7–8.
 
-The tag names are written (`09`) with the tag number, the name, then the element from §5.9
-at full length (8 bytes), `FFFF`, and two bytes for the I/O port and position. If a reply
-has data after the name, it may be this.
+| Reply | Name | After the name |
+|-------|------|----------------|
+| `0A` | 16 characters, 9–24 | 25–32 element (§5.9) at full length, 33–34 `FFFF`, 35 I/O port, 36 I/O position |
+| `0B` | 20 characters, 9–28 | 10 bytes, meaning not known |
 
-`AC` with no payload returns the number of tags, which tells how many times to send `0A`.
-This was reported by ControlThings. vBuilder names `AC` "General Program Data Read" and
-never sends it, so the layout of the reply is not known here. By its name, `F8` should also
-give the number of tags; vBuilder never sends that either.
+The rest of a name is filled with spaces. An unused entry is all `FF`, and the first one
+ends the list. This `0A` layout is the one in which tag names are written (`09`).
+
+**The PLC does not check the tag number.** Numbers past the end of the table return other
+parts of its memory in the same format. On an Ace 11 with firmware 4.04, tag 952 (`03B8`)
+holds the name of the project's main program file. Tags 39 to 41 of one PLC held the tags of
+a subroutine, while `0B` returned nothing for it.
+
+`AC` with no payload returns the number of global tags as a 24-bit number in 7–9. This
+matched the table on two PLCs. vBuilder names `AC` "General Program Data Read" and never
+sends it. `F8` is refused by firmware 4.04, although vBuilder names it "Read Number of
+Global Tagnames".
 
 ### 5.7 Debugging (`F4`, `F5`, `40`)
 
 - **Breakpoints `F4`**: `01` set or `00` read, then six entries of rung plus one
   (u16) and `FFFF`. An unused entry is `FFFF FFFF`. Each request replaces all six, so
-  clearing one means sending the others again. The reply to a read is not known.
+  clearing one means sending the others again. A read returns six entries from offset 7, in
+  the same form. Before any have been set, an unused entry reads `FFFF 0000`.
 - **Call stack `F5`**: reply offset 7 is the depth *n*; *n* + 1 entries of rung (u16)
   and object (u16) follow from 8.
 - **Error log `40`**: reply 7 is the number of errors, 8 the number of warnings.
@@ -271,7 +287,7 @@ give the number of tags; vBuilder never sends that either.
   then `00` for the first point or `01` for the second.
 - **IP address `FE`**: read with `02 FF FF FF FF FC`. Set with `01 a b c d` and a
   checksum byte: the low byte of 255 plus the four address bytes. Reply offset 6 is `02` and
-  the address is in 7–10.
+  the address is in 7–10. An Ace 11 refuses both.
 
 ### 5.9 Elements
 
@@ -318,6 +334,8 @@ word × 16 + bit. The top bit of the index marks it writable.
 8–9 and the record from 10. Unlike everything else here, a record is **little-endian**: the
 time (u32, seconds as in §5.8) if there is one, then the values. The types of the values are
 known only from the project.
+
+A log that is not set up has `FFFF` records.
 
 ## 6. Programming the PLC
 
@@ -385,9 +403,10 @@ the whole sequence in §6, from stop to start.
 
 ## 8. Firmware update (`.vbl`)
 
-The `firmware` command does this for Ace and Branch, one module at a time. **It has never
-been tried on a PLC.** The file layout below was checked by reading the whole
-v4.03 file; the update sequence was only read from code (`bootloadFunction()`).
+The `firmware` command does this for Ace and Branch, one module at a time. **ctvelocio has
+never updated a real PLC.** The update sequence was read from code (`bootloadFunction()`)
+and agrees with two USB captures of vBuilder changing an Ace 11 from 4.04 to 4.03. In both,
+the 1651 records vBuilder sent are the same as those ctvelocio builds from the v4.03 file.
 
 ### 8.1 File layout
 
@@ -430,3 +449,22 @@ it is.
    4. `FC` starts the new firmware. The USB port closes again; wait about 2 s.
 
 Whether a PLC can recover from an interrupted update is not known.
+
+### 8.3 Bootloader replies
+
+Requests to the bootloader look like all others. Its replies have their own header:
+
+```
+56 FF 00 07 06 FA 06                 erase
+56 FF 00 07 17 FF 06                 first record
+56 FF 00 0B 6A FB 06 60 00 17 AE     data record
+56 FF 00 07 0F FD 06                 verify
+56 FF 00 07 06 FC 06                 start
+```
+
+The length is in byte 3, which is `00` in every other frame. The meaning of byte 4 is not
+known. In a reply to `FB`, 7 rises by one with each record; 8 to 10 are not understood.
+
+In both captures the PLC accepted `F9` at once and refused a `FA` sent 50 ms later, because
+it had not restarted yet. Its USB port was back after about 3 s. The erase took 0.7 to 3 s
+and each data record about 3 ms.

@@ -1,21 +1,20 @@
-"""A simulated Velocio PLC on a pseudo-terminal, built from docs/protocol.md.
+"""A simulated Velocio PLC on a local TCP port, built from docs/protocol.md.
 
-It shows that the tool follows the documented protocol. It cannot show that the
-documentation matches a real PLC.
+It shows that the tool follows the documented protocol. Replies whose layout was seen
+on a real Ace 11 with firmware 4.04 are copied from it.
 """
 
-import os
+import socket
 import threading
-import tty
 
 
 class FakePlc:
-    """Answer requests on a pty, tracking run state and the loaded program."""
+    """Answer requests, tracking run state and the loaded program."""
 
     def __init__(self, module_words=(0x1000, 0x43, 0xFFFF, 0xFFFF, 396, 0, 0, 0)):
-        self.master, slave = os.openpty()
-        tty.setraw(slave)
-        self.slave, self.path = slave, os.ttyname(slave)
+        self.server = socket.create_server(("127.0.0.1", 0))
+        self.path = f"socket://127.0.0.1:{self.server.getsockname()[1]}"
+        self.closing = False
         self.module_words = module_words
         self.requests: list[bytes] = []
         self.running = True
@@ -29,23 +28,35 @@ class FakePlc:
         self.silent = 0  # Number of requests to ignore.
         self.refuse: set[int] = set()  # Opcodes to answer with NAK.
         self.corrupt_checksum = False
+        self.log_setup = bytes.fromhex("0002 06 01 01")
+        self.breakpoints = b"\xff\xff\0\0" * 6
         self.zero_length = False  # Leave the reply's length byte empty.
         self.thread = threading.Thread(target=self._serve, daemon=True)
         self.thread.start()
 
     def close(self):
-        """Hang up, which ends the server thread."""
-        os.close(self.slave)
+        """End the server thread, which one last connection wakes up."""
+        self.closing = True
+        socket.create_connection(self.server.getsockname()).close()
         self.thread.join(2)
-        os.close(self.master)
+        self.server.close()
 
     def _serve(self):
-        buffer = b""
+        """Serve one connection after another until closed."""
         while True:
-            try:
-                buffer += os.read(self.master, 4096)
-            except OSError:
-                return
+            connection = self.server.accept()[0]
+            with connection:
+                if self.closing:
+                    return
+                try:
+                    self._converse(connection)
+                except OSError:
+                    pass  # The connection was reset.
+
+    def _converse(self, connection):
+        buffer = b""
+        while data := connection.recv(4096):
+            buffer += data
             while len(buffer) >= 5 and len(buffer) >= buffer[4]:
                 size = buffer[4]
                 request, buffer = buffer[:size], buffer[size:]
@@ -53,7 +64,7 @@ class FakePlc:
                 if self.silent:
                     self.silent -= 1
                     continue
-                os.write(self.master, self._answer(request))
+                connection.sendall(self._answer(request))
 
     def _answer(self, request):
         opcode, payload, status, data = request[5], request[6:], 0x06, b""
@@ -76,14 +87,16 @@ class FakePlc:
             self.debug = payload[0] == 2
         elif opcode == 0x0A:
             index = int.from_bytes(payload, "big")
-            if index > len(self.names):
-                data = b"\0" + b"\xff" * 16
-            else:
-                data = b"\0" + self.names[index - 1].ljust(16) + b"\1\0\0\5"
+            data = payload + b"\xff" * 28
+            if index <= len(self.names):
+                element = bytes(
+                    (1, 0, 0, 1, 0, 1 << index, 0, 0, 255, 255, 0x62, index)
+                )
+                data = payload + self.names[index - 1].ljust(16) + element
         elif opcode == 0x0B:
-            data = b"\0" + b" " * 20 + b"\xff\xff"
+            data = payload + b"\xff" * 30
             if payload == b"\0\1":
-                data = b"\0" + b"myTimer".ljust(20) + b"\0\2"
+                data = payload + b"myTimer".ljust(20) + b"\0\2"
         elif opcode == 0x10:
             data = payload[:4] + self.value
         elif opcode == 0x40:
@@ -93,11 +106,16 @@ class FakePlc:
         elif opcode == 0x92:
             data = self.clock.to_bytes(4, "big")
         elif opcode == 0x94:
-            data = payload + bytes.fromhex("0002 06 01 01")
+            data = payload + self.log_setup
         elif opcode == 0x95:
             data = payload + b"\x3c\0\0\0" + b"\x34\x12"
         elif opcode == 0xAC:
-            data = b"\0\3"
+            data = b"\0\0\3"
+        elif opcode == 0xF4:
+            if payload[0] == 1:
+                self.breakpoints = payload[1:]
+            else:
+                data = self.breakpoints
         elif opcode == 0xF5:
             data = bytes.fromhex("01 0007 0001 0003 0000")
         elif opcode == 0xFE:
