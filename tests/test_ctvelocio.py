@@ -153,6 +153,20 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
     async def test_info(self):
         self.assertEqual(await self.run_command("info"), "Ace 22, firmware 4.03")
 
+    async def test_info_shows_the_program_name(self):
+        self.plc.program_name = b"StackLightSFC.viof"
+        expected = "Ace 22, firmware 4.03, program StackLightSFC.viof"
+        self.assertEqual(await self.run_command("info"), expected)
+
+    async def test_info_leaves_out_a_doubtful_program_name(self):
+        for name in (b"not a program", b"\x01\x02.viof", b"\xe9.viof", b""):
+            with self.subTest(name=name):
+                self.plc.program_name = name
+                output = await self.run_command("info")
+                self.assertEqual(output, "Ace 22, firmware 4.03")
+        self.plc.refuse = {0x0A}
+        self.assertEqual(await self.run_command("info"), "Ace 22, firmware 4.03")
+
     async def test_reply_without_length_is_accepted(self):
         self.plc.zero_length = True
         self.assertEqual(await self.run_command("info"), "Ace 22, firmware 4.03")

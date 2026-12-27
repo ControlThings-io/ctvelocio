@@ -236,14 +236,29 @@ class CtvelocioApp(CtuiApp):
 
     @command(arguments={"module": MODULE})
     async def info(self, module: int = 0) -> str:
-        """Show the PLC's model and firmware version."""
+        """Show the PLC's model, firmware version, and program file name.
+
+        The name is left out if the PLC does not give one where an Ace 11 does.
+        """
         async with self._lock:
             session = self._require_session()
             try:
                 found = await protocol.read_module(session, module)
             except (protocol.ProtocolError, *SERIAL_ERRORS) as error:
                 raise CommandError(str(error)) from error
-            return f"{found.name}, firmware {found.firmware}"
+            text = f"{found.name}, firmware {found.firmware}"
+            program = None if module else await self._program_name(session)
+            return f"{text}, program {program}" if program else text
+
+    async def _program_name(self, session) -> str | None:
+        """Read the program's file name while holding the lock, if there is one."""
+        tag = protocol.PROGRAM_NAME_TAG.to_bytes(2, "big")
+        request = protocol.frame(protocol.READ_TAG_NAME, tag)
+        try:
+            reply = await protocol.exchange(session, request, attempts=1)
+        except (protocol.ProtocolError, *SERIAL_ERRORS):
+            return None  # The model and firmware are still worth showing.
+        return protocol.parse_program_name(reply)
 
     @command(arguments={"module": MODULE})
     async def status(self, module: int = 0) -> str:

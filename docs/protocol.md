@@ -266,8 +266,8 @@ firmware 4.04, by reading tags 0 to 1199. Other models and firmware may differ.
 | 1170 | `0492` | 11 | Number of rungs (u16), then probably the number of subroutines (u16) |
 | 1173 | `0495` | 25 | Six zero bytes, possibly the input debounce times |
 
-Tags 951 to 953 hold what the `12` frame wrote, and 1169 and 1170 what `AB` wrote (§6). To
-read the program name with ctvelocio, use `send 0A 03B8`.
+Tags 951 to 953 hold what the `12` frame wrote, and 1169 and 1170 what `AB` wrote (§6). The
+`info` command shows the program name; `send 0A 03B8` shows the raw reply.
 
 `0B` reads the same memory in pieces of another size, so its numbers differ. It returned
 nothing for the subroutine above when asked for number 1.

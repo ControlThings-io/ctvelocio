@@ -54,7 +54,7 @@ ctvelocio> program ~/projects/elevator/SimpleElevator.vio
 |---------|--------|
 | `devices` | List serial ports and mark Velocio PLCs |
 | `connect [DEVICE]` | Connect; finds the PLC if no device is given |
-| `info` | Show model and firmware version |
+| `info` | Show model, firmware version, and the program's file name |
 | `status` | Show running, stopped, or fault |
 | `start` | Start the program |
 | `stop` or `pause` | Stop the program |

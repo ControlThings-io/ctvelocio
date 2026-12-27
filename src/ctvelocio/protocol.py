@@ -44,6 +44,7 @@ START, STOP, STEP_INTO, STEP_OUT, STEP_OVER, RESTART = range(1, 7)
 RUN_MODE, DEBUG_MODE = 1, 2
 MAX_BREAKPOINTS = 6
 ERASED_CHECKSUM = (0xFFFFFF, 0xFF)  # What a PLC without a program reports.
+PROGRAM_NAME_TAG = 952  # Past the end of the tag table; see docs/protocol.md, §5.6.
 MAX_STALE_INPUT = 65536  # Bytes to throw away before giving up on a PLC.
 NO_ENTRY = b"\xff\xff"
 
@@ -288,6 +289,18 @@ def parse_name(reply: bytes, subroutine: bool = False) -> tuple[str, bytes] | No
     if reply[9:11] == NO_ENTRY:
         return None
     return reply[9:end].rstrip(b"\0\xff ").decode("ascii", "replace"), reply[end:]
+
+
+def parse_program_name(reply: bytes) -> str | None:
+    """Return the main program's file name, or None if the reply holds no such name.
+
+    The place was found on an Ace 11 with firmware 4.04. Other PLCs may keep something
+    else there, so accept only what looks like the name of a program file.
+    """
+    name = reply[13:37].rstrip(b" \0\xff").decode("ascii", "replace")
+    if name.isprintable() and name.lower().endswith((".viof", ".viol")):
+        return name if name.isascii() else None
+    return None
 
 
 def describe_tag(element: bytes) -> tuple[str, str, str]:

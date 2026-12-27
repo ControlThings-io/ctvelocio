@@ -28,6 +28,7 @@ class FakePlc:
         self.silent = 0  # Number of requests to ignore.
         self.refuse: set[int] = set()  # Opcodes to answer with NAK.
         self.corrupt_checksum = False
+        self.program_name = b""
         self.log_setup = bytes.fromhex("0002 06 01 01")
         self.breakpoints = b"\xff\xff\0\0" * 6
         self.zero_length = False  # Leave the reply's length byte empty.
@@ -91,7 +92,9 @@ class FakePlc:
         elif opcode == 0x0A:
             index = int.from_bytes(payload, "big")
             data = payload + b"\xff" * 28
-            if index <= len(self.names):
+            if index == 952 and self.program_name:
+                data = payload + b"\xff" * 4 + self.program_name.ljust(24)
+            elif index <= len(self.names):
                 element = bytes(
                     (1, 0, 0, 1, 0, 1 << index, 0, 0, 255, 255, 0x62, index)
                 )
