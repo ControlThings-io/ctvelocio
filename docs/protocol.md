@@ -17,7 +17,7 @@ and it is not a clean-room description. Names in `code style` such as
 | Also checked against real files | `.vCompiled` output for four Velocio tutorial projects; the v4.03 `.vbl` firmware file |
 | Reported by ControlThings from earlier work with a PLC | The use of `AC` (§5.6) |
 | Captured from vBuilder and an Ace 11 in 2023 and 2026 | The replies during a firmware update (§8) |
-| Tested with this tool on one Ace 11, in December 2026 | Installing firmware 4.03 (§8), over 4.04 and over itself |
+| Tested with this tool on three Ace 11 PLCs, in December 2026 | Installing firmware 4.03 (§8), over 4.04 and over itself |
 | Tested with this tool on three Ace 11 PLCs, firmware 4.04, in December 2026 | §5.1 to §5.3, reading values, tag names, breakpoints, call stack, clock, erasing and programming (§6). Writing bits gave mixed results; see §5.5 |
 
 ---
@@ -429,9 +429,9 @@ the whole sequence in §6, from stop to start.
 
 The `firmware` command does this for Ace and Branch, one module at a time. The update
 sequence was read from code (`bootloadFunction()`) and agrees with three USB captures of
-vBuilder changing an Ace 11 from 4.04 to 4.03. ctvelocio has installed 4.03 on one Ace 11,
-sending the same 1651 records as vBuilder; the PLC accepted all of them. The program, its
-checksum, and its tags were unchanged afterwards, but the program was stopped.
+vBuilder changing an Ace 11 from 4.04 to 4.03. ctvelocio has installed 4.03 on three
+Ace 11 PLCs, sending the same 1651 records as vBuilder; the PLCs accepted all of them. The
+program, its checksum, and its tags were unchanged afterwards, but the program was stopped.
 
 ### 8.1 File layout
 
@@ -481,7 +481,8 @@ Seen on an Ace 11:
   or 45 s after the port came back. The second `FA` was answered after about 0.7 s.
 - With nothing erased, the bootloader kept waiting for at least 45 s.
 
-Whether a PLC can recover from an update interrupted after the erase is not known.
+Assume that an update interrupted after the erase ruins the PLC. This has not been tested, on
+purpose.
 
 ### 8.3 Bootloader replies
 

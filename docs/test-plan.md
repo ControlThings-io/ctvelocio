@@ -74,6 +74,7 @@ with `--retry`, then stop.
 
 ### Not tested
 
+- An interrupted firmware update. Assume that it ruins the PLC.
 - `calibrate`: the old calibration cannot be read, so it could not be restored.
 - Terminal UI by eye: only a scripted start, one command, and exit on each system.
 - Q1000 and expansion modules, unless one is connected.
@@ -84,7 +85,7 @@ Three Ace 11 PLCs with firmware 4.04, one on each computer.
 
 | Stage | Linux | Windows | Mac |
 |---|---|---|---|
-| Install, unit tests on Python 3.11 and 3.14 | Pass | Pass | Pass, without the Wireshark tests (no `tshark`) |
+| Install, unit tests on Python 3.11 and 3.14 | Pass | Pass | Pass |
 | Read-only commands | Pass | Pass | Pass |
 | 500 `status` requests, then 20 reconnects | No failures, 1.4 ms each | No failures, 49 ms each | No failures, 1.7 ms each |
 | Port already in use | Refused | Refused | Refused |
@@ -97,18 +98,18 @@ Three Ace 11 PLCs with firmware 4.04, one on each computer.
 | Project for another model is refused | Pass | | |
 | Compiled output compared with vBuilder's | Identical for four projects | | |
 | Interactive screen | Pass | Not tested | Pass |
-| `firmware`, 4.04 to 4.03, with `--retry ace` from a waiting bootloader | Pass, 11 s | | |
-| `firmware`, 4.03 over itself, program running | Pass, 13 s | | |
+| `firmware`, 4.04 to 4.03 | Pass, 11 s, with `--retry ace` from a waiting bootloader | | Pass, 13 s |
+| `firmware`, 4.03 over itself, program running | Pass, 13 s | Pass, 88 s | |
 
-Both firmware updates were captured. Each sent the same 1651 records as vBuilder's own update
-on the Windows PLC that day, and none was refused. ModemManager was stopped for both.
+Every firmware update sent the same 1651 records as vBuilder's own update on the Windows PLC
+that day, and none was refused. This was checked in USB captures on Linux, and in a log of
+requests and replies on Windows and macOS. ModemManager was stopped for the Linux updates.
 
 ### Open
 
 - Why `output` and `write bit` have no effect with some programs, although the PLC accepts
   them.
-- `firmware` from Windows and macOS, on other models, and with any version except 4.03.
-- An update interrupted after the erase.
+- `firmware` on other models, and with any version except 4.03.
 - Whether ModemManager disturbs an update on Linux. At a plug-in it took 4 s to decide that
   the PLC is not a modem.
 - Whether the rule from `ctvelocio sysconfig` keeps ModemManager away from a real PLC. The
@@ -116,4 +117,7 @@ on the Windows PLC that day, and none was refused. ModemManager was stopped for 
 - `calibrate`, data logs, error entries, a live fault, subroutine tags (`0B`), Q1000,
   Branch, and expansion modules.
 - ctui drops backslashes that are not in quotes, which affects Windows paths.
-- Requests take about 49 ms on Windows. The cause was not looked into.
+- Requests take about 49 ms on Windows, so a firmware update takes 88 s there. vBuilder needs
+  about 1 ms per request on the same computer. The check for leftover input in
+  `protocol.exchange` causes 16 ms, because Windows rounds its 1 ms wait up. The rest is in
+  serialx's reads; a shorter `inter_byte_timeout` does not help.
