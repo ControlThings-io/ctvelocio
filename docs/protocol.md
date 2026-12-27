@@ -253,9 +253,24 @@ The rest of a name is filled with spaces. An unused entry is all `FF`, and the f
 ends the list. This `0A` layout is the one in which tag names are written (`09`).
 
 **The PLC does not check the tag number.** Numbers past the end of the table return other
-parts of its memory in the same format. On an Ace 11 with firmware 4.04, tag 952 (`03B8`)
-holds the name of the project's main program file. Tags 39 to 41 of one PLC held the tags of
-a subroutine, while `0B` returned nothing for it.
+parts of its memory in the same format. These were found with `0A` on two Ace 11 PLCs with
+firmware 4.04, by reading tags 0 to 1199. Other models and firmware may differ.
+
+| Tag | Hex | Reply offset | Contents |
+|----:|:---:|:------------:|----------|
+| 39–41 | `0027`–`0029` | 9 | Tags of a subroutine, laid out like global tags. Seen with one program, and may move with others |
+| 951 | `03B7` | 33 | Board type and firmware version (u16 each), as in §5.3 |
+| 952 | `03B8` | 13 | File name of the main program, such as `StackLightSFC.viof`, 24 characters filled with spaces |
+| 953 | `03B9` | 9 | `06 06`: probably the number of inputs and of outputs. Other setup data follows |
+| 1169 | `0491` | 11 | Number of global tags (u16) |
+| 1170 | `0492` | 11 | Number of rungs (u16), then probably the number of subroutines (u16) |
+| 1173 | `0495` | 25 | Six zero bytes, possibly the input debounce times |
+
+Tags 951 to 953 hold what the `12` frame wrote, and 1169 and 1170 what `AB` wrote (§6). To
+read the program name with ctvelocio, use `send 0A 03B8`.
+
+`0B` reads the same memory in pieces of another size, so its numbers differ. It returned
+nothing for the subroutine above when asked for number 1.
 
 `AC` with no payload returns the number of global tags in 8–9. Byte 7 is left over from an
 earlier reply. This matched the table on three PLCs. vBuilder names `AC` "General Program Data Read" and never
