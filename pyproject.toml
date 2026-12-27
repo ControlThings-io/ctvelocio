@@ -1,7 +1,7 @@
 [project]
 name = "ctvelocio"
 version = "0.1.0"
-description = "Control and program Velocio PLCs from Linux"
+description = "Control and program Velocio PLCs"
 authors = [{ name = "Justin Searle", email = "justin@controlthings.io" }]
 requires-python = ">=3.11,<4"
 readme = "README.md"
@@ -10,6 +10,8 @@ license-files = ["LICENSE"]
 keywords = ["Velocio", "PLC", "ICS", "control", "ControlThings"]
 classifiers = [
     "Development Status :: 3 - Alpha",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
 ]

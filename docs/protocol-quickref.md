@@ -50,9 +50,9 @@ Payloads follow the opcode. Reply offsets count from the start of the frame.
 |--------|--------------------|-------|
 | Read tag name | `0A`, tag number u16 from 1 | Name in 9–24, element from 25; `FFFF` at 9 = end |
 | Read subroutine tag | `0B`, number u16 from 1 | Name in 9–28; `FFFF` at 9 = end |
-| Count global tags | `AC` | 7–9 |
+| Count global tags | `AC` | 8–9 |
 | Read a value | `10 FF 0000 01 0000`, words u8, type u8, `00`, index u16, [mask u16] | Value from 11 |
-| Set a bit | `11 01 0001 0000 09 01 00`, index u16, mask u16, `0000`, `01` or `00` | |
+| Set a bit | `11 01 0001 0000 09 01 00`, index u16, mask u16, `0000`, `01` or `00` | Accepted even when it has no effect |
 | Error log | `40` | 7 errors, 8 warnings, then rung u16, object u16, code u8 |
 | Set / read clock | `91`, seconds u32 / `92` | Seconds since 2014-01-01, local, in 7–10 |
 | Data log setup / record | `94`, log u8 / `95`, log u8, record u16 | See §5.10 of the full description |

@@ -5,8 +5,9 @@ restart, and load a `.vio` project. It has an interactive terminal UI and a
 command-line interface, both built with
 [ctui](https://github.com/ControlThings-io/ctui).
 
-> **Testing on real PLCs has only begun**, with the Ace 11 on Linux and macOS.
-> Try it first on a PLC that is not controlling anything.
+Tested on the Ace 11 with firmware 4.04, from Linux, Windows, and macOS. Other models,
+expansion modules, and firmware updates have not been tried on real hardware, so test on a
+PLC that is not controlling anything first.
 
 ## Install
 
@@ -86,6 +87,9 @@ Tags and outputs:
 | `output 1 on` | Turn an Ace 11 output on or off (`1` to `6`, or `all`) |
 | `write bit INDEX MASK on` | Turn on or off bits at any index |
 
+`output` and `write bit` report that the PLC accepted the request. With some programs it
+then changes nothing, so check with `read bit`.
+
 Settings and data:
 
 | Command | Action |
@@ -96,6 +100,9 @@ Settings and data:
 | `datalog LOG [RECORD or all]` | Show a data log's setup or its records |
 | `calibrate CHANNELS CELSIUS first` | Calibrate thermocouples; repeat with `second` |
 | `send OPCODE [DATA]` | Send any other command in hex and show the raw reply |
+
+On Windows, put quotes around paths or use forward slashes, because a backslash outside
+quotes is dropped: `program 'C:\plc\test.vCompiled'`.
 
 Most commands take a module number at the end, such as `status 1`. Use `help COMMAND` for
 details.

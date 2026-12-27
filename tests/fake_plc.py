@@ -79,6 +79,9 @@ class FakePlc:
             data = bytes([1 + self.debug]) + (
                 b"\x01" if self.running else b"\x02\0\x07\0\0\0\x09"
             )
+        elif opcode == 0xAA:
+            self.running = False
+            self.checksum = b"\xff" * 4
         elif opcode == 0xF6:
             self.checksum = payload
         elif opcode == 0xF7:
@@ -110,7 +113,8 @@ class FakePlc:
         elif opcode == 0x95:
             data = payload + b"\x3c\0\0\0" + b"\x34\x12"
         elif opcode == 0xAC:
-            data = b"\0\0\3"
+            count = b"\xff\xff" if self.checksum == b"\xff" * 4 else b"\0\3"
+            data = b"\x31" + count  # The first byte is left over from another reply.
         elif opcode == 0xF4:
             if payload[0] == 1:
                 self.breakpoints = payload[1:]

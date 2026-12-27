@@ -1,6 +1,7 @@
 """Tests against a simulated PLC, through ctui's real dispatcher."""
 
 import os
+import shlex
 import tempfile
 import unittest
 from datetime import datetime
@@ -13,6 +14,11 @@ from fake_plc import FakePlc
 
 from ctvelocio import commands, compiler, firmware, protocol
 from ctvelocio.commands import CtvelocioApp
+
+
+def quote(path) -> str:
+    """Quote a path for a command, which would lose the backslashes of Windows."""
+    return shlex.quote(str(path))
 
 
 def vcompiled(*bodies: bytes) -> bytes:
@@ -181,11 +187,11 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_program_needs_confirmation(self):
         with self.assertRaises(ConfirmationRequired):
-            await self.run_command(f"program {self.compiled}")
+            await self.run_command(f"program {quote(self.compiled)}")
         self.assertEqual(self.plc.requests, [])
 
     async def test_program_sends_every_frame_in_order(self):
-        output = await self.run_command(f"program {self.compiled} confirm")
+        output = await self.run_command(f"program {quote(self.compiled)} confirm")
         self.assertIn("checksum verified", output)
         expected = protocol.parse_vcompiled(PROGRAM)
         self.assertEqual(self.plc.requests[: len(expected)], expected)
@@ -193,13 +199,13 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
     async def test_program_stops_at_first_refusal(self):
         self.plc.refuse = {0x01}
         with self.assertRaisesRegex(CommandError, "step 3 of 5.*incomplete"):
-            await self.run_command(f"program {self.compiled} confirm")
+            await self.run_command(f"program {quote(self.compiled)} confirm")
         self.assertNotIn(0xF6, [item[5] for item in self.plc.requests])
 
     async def test_checksum_mismatch_is_an_error(self):
         self.plc.corrupt_checksum = True
         with self.assertRaisesRegex(CommandError, "does not match"):
-            await self.run_command(f"program {self.compiled} confirm")
+            await self.run_command(f"program {quote(self.compiled)} confirm")
 
     async def test_failed_compile_leaves_plc_unchanged(self):
         vio = self.directory / "x.vio"
@@ -210,7 +216,7 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
             patch.object(compiler, "compile_vio", side_effect=failure),
             self.assertRaisesRegex(CommandError, "PLC not changed. bad tag"),
         ):
-            await self.run_command(f"program {vio} confirm")
+            await self.run_command(f"program {quote(vio)} confirm")
         self.assertEqual({item[5] for item in self.plc.requests}, {0x14})
 
     async def test_vio_outside_linux_explains_the_alternative(self):
@@ -319,6 +325,8 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.sent(0xCA), ["0003000042c800"])
         await self.run_command("erase confirm")
         self.assertEqual([item[5] for item in self.plc.requests[1:]], [0xF1, 0xAA])
+        for text in ("checksum", "tag count"):
+            self.assertEqual(await self.run_command(text), "No program")
 
     async def test_send_shows_any_reply(self):
         self.plc.refuse = {0xE0}
@@ -344,7 +352,7 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         data, records = vbl()
         path.write_bytes(data)
         with patch.object(commands.asyncio, "sleep"):
-            output = await self.run_command(f"firmware {path} {options} confirm")
+            output = await self.run_command(f"firmware {quote(path)} {options} confirm")
         return output, records
 
     async def test_firmware_sends_the_right_section(self):
@@ -369,7 +377,7 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         bad = self.directory / "bad.vbl"
         bad.write_bytes(b"nothing useful")
         with self.assertRaisesRegex(CommandError, "PLC not changed"):
-            await self.run_command(f"firmware {bad} confirm")
+            await self.run_command(f"firmware {quote(bad)} confirm")
         self.plc.module_words = (0x2000, 0x43, 0, 0, 0, 0, 0, 0)
         with self.assertRaisesRegex(CommandError, "0x2000 is not supported"):
             await self.update_firmware()
@@ -392,12 +400,12 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
     )
     async def test_real_vio_project(self):
         vio = os.environ["CTVELOCIO_TEST_VIO"]
-        output = await self.run_command(f"program {vio} confirm")
+        output = await self.run_command(f"program {quote(vio)} confirm")
         self.assertIn("checksum verified", output)
         self.plc.module_words = (0x1000, 0x43, 0xFFFF, 0xFFFF, 198, 0, 0, 0)
         self.plc.requests.clear()
         with self.assertRaisesRegex(CommandError, "PLC not changed.*Ace 22.*Ace 11"):
-            await self.run_command(f"program {vio} confirm")
+            await self.run_command(f"program {quote(vio)} confirm")
         self.assertEqual({item[5] for item in self.plc.requests}, {0x14})
 
 

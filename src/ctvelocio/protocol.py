@@ -43,6 +43,7 @@ FIRST_FIRMWARE = 0xFF
 START, STOP, STEP_INTO, STEP_OUT, STEP_OVER, RESTART = range(1, 7)
 RUN_MODE, DEBUG_MODE = 1, 2
 MAX_BREAKPOINTS = 6
+ERASED_CHECKSUM = (0xFFFFFF, 0xFF)  # What a PLC without a program reports.
 MAX_STALE_INPUT = 65536  # Bytes to throw away before giving up on a PLC.
 NO_ENTRY = b"\xff\xff"
 
@@ -300,9 +301,12 @@ def describe_tag(element: bytes) -> tuple[str, str, str]:
 
 
 def parse_count(reply: bytes) -> int:
-    """Return the number of global tags from a General Program Data Read reply."""
+    """Return the number of global tags from a General Program Data Read reply.
+
+    The byte before it is left over from an earlier reply.
+    """
     _need(reply, 10)
-    return int.from_bytes(reply[7:10], "big")
+    return _word(reply, 8)
 
 
 def parse_breakpoints(reply: bytes) -> list[int]:

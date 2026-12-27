@@ -17,7 +17,7 @@ and it is not a clean-room description. Names in `code style` such as
 | Also checked against real files | `.vCompiled` output for four Velocio tutorial projects; the v4.03 `.vbl` firmware file |
 | Reported by ControlThings from earlier work with a PLC | The use of `AC` (§5.6) |
 | Captured from vBuilder and an Ace 11 in 2023 | The replies during a firmware update (§8) |
-| Tested with this tool on Ace 11 PLCs, firmware 4.04, in December 2026 | §5.1 to §5.3, reading values, writing bits, tag names, breakpoints, call stack, clock |
+| Tested with this tool on three Ace 11 PLCs, firmware 4.04, in December 2026 | §5.1 to §5.3, reading values, tag names, breakpoints, call stack, clock, erasing and programming (§6). Writing bits gave mixed results; see §5.5 |
 
 ---
 
@@ -231,8 +231,10 @@ from that script and has not been checked:
 `<mask>`: `01`, `02`, `04`, `08`, `10`, `20` for outputs 1 to 6; `3F` for all.
 `<value>`: `01` on, `00` off.
 
-This works on a real Ace 11: the outputs switch, and `10` reads the new value back. If the
-program is running, it may set the output again on its next scan.
+A real Ace 11 accepts this frame, but whether it has any effect depends on the program that
+is loaded. With one program, the bits changed and `10` read the new values back, except for
+outputs that the running program sets itself. With two others the frame was accepted and
+nothing changed, running or stopped. The reason is not known.
 
 The bytes fit the element layout in §5.9: `09` is the length of the rest, then type `01`
 (a global bit), `00`, index `0001`, the mask, array size `0000`, and the value. So the same
@@ -255,8 +257,8 @@ parts of its memory in the same format. On an Ace 11 with firmware 4.04, tag 952
 holds the name of the project's main program file. Tags 39 to 41 of one PLC held the tags of
 a subroutine, while `0B` returned nothing for it.
 
-`AC` with no payload returns the number of global tags as a 24-bit number in 7–9. This
-matched the table on two PLCs. vBuilder names `AC` "General Program Data Read" and never
+`AC` with no payload returns the number of global tags in 8–9. Byte 7 is left over from an
+earlier reply. This matched the table on three PLCs. vBuilder names `AC` "General Program Data Read" and never
 sends it. `F8` is refused by firmware 4.04, although vBuilder names it "Read Number of
 Global Tagnames".
 
@@ -361,7 +363,7 @@ this order:
 | Start | `F1 01` |
 
 **Checksum.** Add up every byte of every frame before the first `F6`, with the
-length bytes counted as zero. Multiply by 256 and add the module number. Send it low
+length bytes counted as zero. An erased PLC reports `FFFFFFFF`, and `FFFF` tags. Multiply by 256 and add the module number. Send it low
 word first. This matched all four compiled tutorial projects.
 
 **Checks before programming.** vBuilder identifies the PLC first. It refuses to go on
@@ -386,7 +388,13 @@ How far this was checked: for the three tutorial projects that contain a saved t
 layout, the compiled layout has the same tag addresses and bit masks. The checksums
 stored in those files are **not** reproduced, and in two of them some tags are numbered in
 a different order. An older vBuilder may have saved them, but this has not been
-confirmed. Output from vBuilder on Windows has not been compared.
+confirmed.
+
+Output from vBuilder on Windows was compared for four more projects, all for an Ace 11: one
+ladder and three flow charts, one with a subroutine. Every frame was identical. When
+ctvelocio reads the PLC first, it puts the firmware version in the `12` frame, which also
+changes the checksum. One PLC already held the third of these projects before these tests,
+with the same firmware version and checksum that ctvelocio produces.
 
 ### 7.2 `.vCompiled` program
 

@@ -78,7 +78,32 @@ with `--retry`, then stop.
 - Terminal UI by eye: only a scripted start, one command, and exit on each system.
 - Q1000 and expansion modules, unless one is connected.
 
-## Result
+## Results, 2026-12-26
 
-A results table by command and system, fixes with tests, and updates to `README.md` and the
-evidence table in `protocol.md`.
+Three Ace 11 PLCs with firmware 4.04, one on each computer.
+
+| Stage | Linux | Windows | Mac |
+|---|---|---|---|
+| Install, unit tests on Python 3.11 and 3.14 | Pass | Pass | Pass, without the Wireshark tests (no `tshark`) |
+| Read-only commands | Pass | Pass | Pass |
+| 500 `status` requests, then 20 reconnects | No failures, 1.4 ms each | No failures, 49 ms each | No failures, 1.7 ms each |
+| Port already in use | Refused | Refused | Refused |
+| Start, stop, restart, debug mode, breakpoints, steps, clock | Pass | Pass | Pass |
+| `ip`, `set ip` | The Ace 11 refuses them | `ip` refused | The Ace 11 refuses them |
+| `output`, `write bit` | Depends on the program | `output 3 on` worked with the factory program | Accepted, no effect in most states |
+| Load four `.vCompiled` programs, checksums | Pass | Pass | Pass |
+| `erase`, then load again | Pass | Pass | Pass |
+| Load `.vio` projects | Pass | Clear error, unit test only | Clear error |
+| Project for another model is refused | Pass | | |
+| Compiled output compared with vBuilder's | Identical for four projects | | |
+| Interactive screen | Pass | Not tested | Pass |
+
+### Open
+
+- Why `output` and `write bit` have no effect with some programs, although the PLC accepts
+  them.
+- `firmware` on a real PLC, with someone present.
+- `calibrate`, data logs, error entries, a live fault, subroutine tags (`0B`), Q1000,
+  Branch, and expansion modules.
+- ctui drops backslashes that are not in quotes, which affects Windows paths.
+- Requests take about 49 ms on Windows. The cause was not looked into.

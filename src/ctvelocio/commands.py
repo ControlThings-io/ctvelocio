@@ -335,6 +335,8 @@ class CtvelocioApp(CtuiApp):
             total, number = await self._ask(
                 protocol.READ_CHECKSUM, b"", module, protocol.parse_checksum
             )
+        if (total, number) == protocol.ERASED_CHECKSUM:
+            return "No program"
         return f"Program checksum {total}, module {number}"
 
     @command(arguments={"module": MODULE})
@@ -431,7 +433,7 @@ class CtvelocioApp(CtuiApp):
             count = await self._ask(
                 protocol.READ_GENERAL_DATA, b"", module, protocol.parse_count
             )
-        return f"{count} global tags"
+        return "No program" if count == 0xFFFF else f"{count} global tags"
 
     @command(
         arguments={

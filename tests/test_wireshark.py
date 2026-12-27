@@ -11,6 +11,10 @@ from pathlib import Path
 from ctvelocio import protocol
 
 SCRIPT = Path(__file__).parent.parent / "wireshark/velocio.lua"
+TSHARK = shutil.which("tshark") or shutil.which(
+    "tshark", path=r"C:\Program Files\Wireshark"
+)
+IS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0
 OUT, IN = 0x02, 0x81
 IDENTIFY = bytes.fromhex("56ffff001b1406ffffeeaa10000043ffffffff018c000000000000")
 # What a CDC-ACM device with ID 1CBE:0002 would send. The endpoint numbers are invented.
@@ -92,8 +96,8 @@ def reply(opcode: int, data: bytes = b"", status: int = protocol.ACK) -> bytes:
     return protocol.frame(opcode, bytes([status]) + data)
 
 
-@unittest.skipUnless(shutil.which("tshark"), "tshark is not installed")
-@unittest.skipIf(os.geteuid() == 0, "tshark does not load Lua scripts for root")
+@unittest.skipUnless(TSHARK, "tshark is not installed")
+@unittest.skipIf(IS_ROOT, "tshark does not load Lua scripts for root")
 class DissectorTests(unittest.TestCase):
     """Check what tshark reports for each kind of packet."""
 
@@ -111,7 +115,7 @@ class DissectorTests(unittest.TestCase):
             path = Path(directory) / "test.pcap"
             header = struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, link_type)
             path.write_bytes(header + records)
-            command = ["tshark", "-r", str(path), "-X", f"lua_script:{SCRIPT}"]
+            command = [TSHARK, "-r", str(path), "-X", f"lua_script:{SCRIPT}"]
             command += ["-2"] if two_pass else []
             command += ["-T", "fields", "-E", "separator=;"]
             for name in fields:
