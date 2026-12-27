@@ -97,12 +97,20 @@ Three Ace 11 PLCs with firmware 4.04, one on each computer.
 | Project for another model is refused | Pass | | |
 | Compiled output compared with vBuilder's | Identical for four projects | | |
 | Interactive screen | Pass | Not tested | Pass |
+| `firmware`, 4.04 to 4.03, with `--retry ace` from a waiting bootloader | Pass, 11 s | | |
+| `firmware`, 4.03 over itself, program running | Pass, 13 s | | |
+
+Both firmware updates were captured. Each sent the same 1651 records as vBuilder's own update
+on the Windows PLC that day, and none was refused. ModemManager was stopped for both.
 
 ### Open
 
 - Why `output` and `write bit` have no effect with some programs, although the PLC accepts
   them.
-- `firmware` on a real PLC, with someone present.
+- `firmware` from Windows and macOS, on other models, and with any version except 4.03.
+- An update interrupted after the erase.
+- Whether ModemManager disturbs an update on Linux. At a plug-in it took 4 s to decide that
+  the PLC is not a modem.
 - `calibrate`, data logs, error entries, a live fault, subroutine tags (`0B`), Q1000,
   Branch, and expansion modules.
 - ctui drops backslashes that are not in quotes, which affects Windows paths.

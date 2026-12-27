@@ -1,7 +1,7 @@
 # Velocio protocol: quick reference
 
 Details, sources, and open questions are in [protocol.md](protocol.md).
-Some of it has been tested on Ace 11 PLCs with firmware 4.04.
+Some of it has been tested on Ace 11 PLCs with firmware 4.03 and 4.04.
 
 ## Link
 

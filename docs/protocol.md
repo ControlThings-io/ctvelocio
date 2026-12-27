@@ -16,7 +16,8 @@ and it is not a clean-room description. Names in `code style` such as
 | Read from vBuilder's code | Everything, unless a section says otherwise |
 | Also checked against real files | `.vCompiled` output for four Velocio tutorial projects; the v4.03 `.vbl` firmware file |
 | Reported by ControlThings from earlier work with a PLC | The use of `AC` (§5.6) |
-| Captured from vBuilder and an Ace 11 in 2023 | The replies during a firmware update (§8) |
+| Captured from vBuilder and an Ace 11 in 2023 and 2026 | The replies during a firmware update (§8) |
+| Tested with this tool on one Ace 11, in December 2026 | Installing firmware 4.03 (§8), over 4.04 and over itself |
 | Tested with this tool on three Ace 11 PLCs, firmware 4.04, in December 2026 | §5.1 to §5.3, reading values, tag names, breakpoints, call stack, clock, erasing and programming (§6). Writing bits gave mixed results; see §5.5 |
 
 ---
@@ -426,10 +427,11 @@ the whole sequence in §6, from stop to start.
 
 ## 8. Firmware update (`.vbl`)
 
-The `firmware` command does this for Ace and Branch, one module at a time. **ctvelocio has
-never updated a real PLC.** The update sequence was read from code (`bootloadFunction()`)
-and agrees with two USB captures of vBuilder changing an Ace 11 from 4.04 to 4.03. In both,
-the 1651 records vBuilder sent are the same as those ctvelocio builds from the v4.03 file.
+The `firmware` command does this for Ace and Branch, one module at a time. The update
+sequence was read from code (`bootloadFunction()`) and agrees with three USB captures of
+vBuilder changing an Ace 11 from 4.04 to 4.03. ctvelocio has installed 4.03 on one Ace 11,
+sending the same 1651 records as vBuilder; the PLC accepted all of them. The program, its
+checksum, and its tags were unchanged afterwards, but the program was stopped.
 
 ### 8.1 File layout
 
@@ -473,7 +475,13 @@ it is.
    3. Send the records: `FF`, `FB`…, `FD`.
    4. `FC` starts the new firmware. The USB port closes again; wait about 2 s.
 
-Whether a PLC can recover from an interrupted update is not known.
+Seen on an Ace 11:
+
+- The bootloader did not answer the first `FA` after it started, whether that was sent 0.5 s
+  or 45 s after the port came back. The second `FA` was answered after about 0.7 s.
+- With nothing erased, the bootloader kept waiting for at least 45 s.
+
+Whether a PLC can recover from an update interrupted after the erase is not known.
 
 ### 8.3 Bootloader replies
 

@@ -5,9 +5,9 @@ restart, and load a `.vio` project. It has an interactive terminal UI and a
 command-line interface, both built with
 [ctui](https://github.com/ControlThings-io/ctui).
 
-Tested on the Ace 11 with firmware 4.04, from Linux, Windows, and macOS. Other models,
-expansion modules, and firmware updates have not been tried on real hardware, so test on a
-PLC that is not controlling anything first.
+Tested on the Ace 11 with firmware 4.04, from Linux, Windows, and macOS. Firmware updates
+were tested from Linux only. Other models and expansion modules have not been tried on real
+hardware, so test on a PLC that is not controlling anything first.
 
 ## Install
 
@@ -124,9 +124,16 @@ ctvelocio -c connect -c 'program SimpleElevator.vio confirm' -c status
 `firmware` installs a `.vbl` file from velocio.net on an Ace or Branch. It checks the whole
 file and identifies the PLC before it erases anything.
 
-> **This can ruin a PLC.** The requests match USB captures of vBuilder updating an Ace 11,
-> but this command has never been tried on a real one, and it is not known whether a PLC recovers from an interrupted
-> update. Try it only on a PLC you can afford to lose.
+It takes about 12 seconds. The program stays on the PLC but is stopped, so run `start`
+afterwards.
+
+> **This can ruin a PLC.** It has installed firmware 4.03 on one Ace 11, from Linux. No other
+> model, version, or system has been tried, and it is not known whether a PLC recovers from
+> an interrupted update.
+
+On Linux, stop ModemManager first with `sudo systemctl stop ModemManager`, and start it again
+afterwards. It checks new serial ports for modems, and the PLC's port reappears just before
+the erase. Its effect on an update has not been tested.
 
 ## Protocol
 
